@@ -1,0 +1,8 @@
+name: so101-isaac
+
+channels:
+  -defaults
+
+dependencies:
+  -python=3.12
+  -pip

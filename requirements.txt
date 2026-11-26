@@ -1,0 +1,10 @@
+# Original simulation dependencies
+-r so101-tabletop-isaac/requirements.txt
+
+# Pin currently working versions for reproducibility
+numpy==2.3.1
+gymnasium==1.4.0
+huggingface_hub==1.16.1
+
+# Additional project dependencies
+# To be added as the project develops

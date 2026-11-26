@@ -1,0 +1,33 @@
+# Local environments and dependencies
+/conda/
+/envs/
+/pkgs/
+/pip-cache/
+.venv/
+venv/
+
+# Python generated files
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Generated robotics datasets and outputs
+/datasets/
+/outputs/
+/recordings/
+/checkpoints/
+/logs/
+*.log
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Generated files
+/project_architecture.txt
+
+# IDE settings
+.vscode/
+.idea/
