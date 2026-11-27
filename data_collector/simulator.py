@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
+import time
 
 # project path
 PROJECT_ROOT= Path(__file__).resolve().parent.parent
@@ -21,7 +22,7 @@ from env import make_env, CUBES, ROBOT_PATH
 # of the original simulation
 
 class Simulator:
-    def __init__(self):
+    def __init__(self, capture_images=True):
         # create one environment 'shell'
         environments = make_env(
             n_envs=1,
@@ -36,9 +37,15 @@ class Simulator:
         # for tcp (tool connecting point)
         self.gripper_frame_path = f"{self.gripper_path}/gripperframe"
         self.tcp_offset = np.array([0, 0.015, 0.02])
+        # define capture_images attribute
+        self.capture_images = capture_images
     
     def reset(self, seed=None):
         observation, info = self.env.reset(seed=seed)
+
+        if not self.capture_images:
+            observation = {"agent_pos": observation["agent_pos"]}
+
         return observation, info
     
     def step(self, action):
@@ -47,7 +54,27 @@ class Simulator:
             dtype=np.float32
         ).reshape(1, 6)
 
-        return self.env.step(action)
+        if self.capture_images:
+            return self.env.step(action)
+
+        world = self.env.envs[0]._world
+        original_render = world._render
+
+        def sync_only():
+            world.physx.update_transformations(False, True, True, False)
+
+        world._render = sync_only
+
+        try:
+            obs, reward, terminated, truncated, info = self.env.step(action)
+        finally:
+            world._render = original_render
+
+        # Exclude stale camera images
+        obs = {"agent_pos": obs["agent_pos"]}
+
+
+        return obs, reward, terminated, truncated, info
     
     def get_cube_poses(self):
         from isaacsim.core.experimental.prims import RigidPrim
@@ -73,63 +100,59 @@ class Simulator:
         # tcp_world = pframe + rframe * ptcp
         tcp_position = position + rotation.apply(self.tcp_offset)
         return tcp_position, orientation
+
     
     def close(self):
         self.env.close()
 
 
 if __name__ == "__main__":
-    sim = Simulator()
-    # print(type(CUBES))
-    # print(CUBES)
-    # print(ROBOT_PATH)
+    sim = Simulator(capture_images=True)
     try:
         obs, info = sim.reset(seed=42)
-        # from isaacsim.core.experimental.utils.stage import get_current_stage
-        # stage = get_current_stage()
         # -------------------initial check start-------------------------------
-        # print('Simulation initalized!')
-        # print("Observation key:", obs.keys())
-        # print("Action space:", sim.env.action_space)
-        # print("Joint position:", obs["agent_pos"])
+        print('Simulation initalized!')
+        print("Observation key:", obs.keys())
+        print("Action space:", sim.env.action_space)
+        print("Joint position:", obs["agent_pos"])
         # -------------------initial check end----------------------------------------
-
+        from controller import Controller
         initial_joints = obs['agent_pos'][0].copy()
-
         target_joints = initial_joints.copy()
         target_joints[0] += 60
-        num_steps = 360
+        controller = Controller(control_frequency=30)
 
-        for i in range(360):
-            alpha = (i + 1) / num_steps
-            # LERP
-            action = initial_joints + alpha * (target_joints - initial_joints)
+        trajectory = controller.generate_joint_trajectory(
+            initial_joints,
+            target_joints,
+            duration=12.0
+        )
+        start_time = time.perf_counter()
+        steps = 0
 
-            obs, rewards, terminated, truncated, info = sim.step(action)
-
-            if i % 10 == 0 or i == num_steps - 1:
-                print("Target:", action[0])
-                print("Actual:", obs["agent_pos"][0][0])
+        for action in trajectory:
+            obs, reward, terminated, truncated, info = sim.step(action)
+            steps += 1
 
             if terminated[0] or truncated[0]:
                 break
 
-        if not (terminated[0] or truncated[0]):
-            for i in range(60):
-                        obs, reward, terminated, truncated, info = sim.step(target_joints)
-            
-                        actual = obs["agent_pos"][0][0]
-                        error = target_joints[0] - actual
-            
-                        if i % 10 == 0 or i == 59:
-                            print(f"Step {i+1}: Position={actual:.3f}, Error={error:.3f}")
-            
-                        if terminated[0] or truncated[0]:
-                            break
+        elapsed = time.perf_counter() - start_time
 
+        print("Total steps:", steps)
+        print("Real time:", elapsed)
+        print("Simulated time:", steps / 30)
+        print("Steps per second:", steps / elapsed)
+        print("Real-time factor:", (steps / 30) / elapsed)
+
+
+
+
+        # Keep the simulation window open
         app = sim.env.envs[0]._world.app
+
         while app.is_running():
             app.update()
 
     finally:
-        sim.env.close()
+        sim.close()
