@@ -97,22 +97,35 @@ if __name__ == "__main__":
         initial_joints = obs['agent_pos'][0].copy()
 
         target_joints = initial_joints.copy()
-        target_joints[0] += 10
+        target_joints[0] += 60
+        num_steps = 360
 
-        for i in range(60):
-            alpha = (i + 1) / 60
+        for i in range(360):
+            alpha = (i + 1) / num_steps
             # LERP
             action = initial_joints + alpha * (target_joints - initial_joints)
 
             obs, rewards, terminated, truncated, info = sim.step(action)
 
-            if i % 10 == 0 or i == 59:
+            if i % 10 == 0 or i == num_steps - 1:
                 print("Target:", action[0])
                 print("Actual:", obs["agent_pos"][0][0])
 
             if terminated[0] or truncated[0]:
                 break
 
+        if not (terminated[0] or truncated[0]):
+            for i in range(60):
+                        obs, reward, terminated, truncated, info = sim.step(target_joints)
+            
+                        actual = obs["agent_pos"][0][0]
+                        error = target_joints[0] - actual
+            
+                        if i % 10 == 0 or i == 59:
+                            print(f"Step {i+1}: Position={actual:.3f}, Error={error:.3f}")
+            
+                        if terminated[0] or truncated[0]:
+                            break
 
         app = sim.env.envs[0]._world.app
         while app.is_running():
