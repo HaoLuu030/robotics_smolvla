@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 # project path
 PROJECT_ROOT= Path(__file__).resolve().parent.parent
@@ -32,6 +33,9 @@ class Simulator:
         # to ge their positions later
         self.cube_paths = [f"/World/{key}" for key in CUBES]
         self.gripper_path = f"{ROBOT_PATH}/gripper"
+        # for tcp (tool connecting point)
+        self.gripper_frame_path = f"{self.gripper_path}/gripperframe"
+        self.tcp_offset = np.array([0, 0.015, 0.02])
     
     def reset(self, seed=None):
         observation, info = self.env.reset(seed=seed)
@@ -59,6 +63,17 @@ class Simulator:
         # return only one item because there is only one gripper
         return positions[0].numpy(), orientations[0].numpy()
     
+    def get_tcp_pose(self):
+        from isaacsim.core.experimental.prims import XformPrim
+        frame = XformPrim(self.gripper_frame_path)
+        positions, orientations = frame.get_world_poses()
+        position = positions.numpy()[0]
+        orientation = orientations.numpy()[0]
+        rotation = Rotation.from_quat(orientation[[1, 2, 3, 0]])
+        # tcp_world = pframe + rframe * ptcp
+        tcp_position = position + rotation.apply(self.tcp_offset)
+        return tcp_position, orientation
+    
     def close(self):
         self.env.close()
 
@@ -70,123 +85,38 @@ if __name__ == "__main__":
     # print(ROBOT_PATH)
     try:
         obs, info = sim.reset(seed=42)
-        from isaacsim.core.experimental.utils.stage import get_current_stage
-        stage = get_current_stage()
-               # -------------------initial check start-------------------------------
+        # from isaacsim.core.experimental.utils.stage import get_current_stage
+        # stage = get_current_stage()
+        # -------------------initial check start-------------------------------
         # print('Simulation initalized!')
         # print("Observation key:", obs.keys())
         # print("Action space:", sim.env.action_space)
         # print("Joint position:", obs["agent_pos"])
         # -------------------initial check end----------------------------------------
 
-        # -------------------check cube position start--------------------------
-        # positions, orientations = sim.get_cube_poses()
+        initial_joints = obs['agent_pos'][0].copy()
 
-        # print("Cube position:")
-        # print(type(positions))
-        # print(positions)
+        target_joints = initial_joints.copy()
+        target_joints[0] += 10
 
-        # print("Cube orientation:")
-        # print(type(orientations))
-        # print(orientations)
-        # -------------------check cube position end----------------------------
+        for i in range(60):
+            alpha = (i + 1) / 60
+            # LERP
+            action = initial_joints + alpha * (target_joints - initial_joints)
 
-        # -------------------check gripper position start----------------------------
-        # positions, orientations = sim.get_gripper_poses()
-        # print("griper positions:")
-        # print(positions)
-        # print("griper orientations")
-        # print(orientaions)
-        #-------------------check gripper position end---------------------------- 
-        
-        # -------------------check cube paths valid start-----------------------
-        # from isaacsim.core.experimental.utils.stage import get_current_stage
-        # stage = get_current_stage()
+            obs, rewards, terminated, truncated, info = sim.step(action)
 
-        # for path in sim.cube_paths:
-        #     print(path, stage.GetPrimAtPath(path).IsValid())
-        # -------------------check cube paths valid end-------------------------
+            if i % 10 == 0 or i == 59:
+                print("Target:", action[0])
+                print("Actual:", obs["agent_pos"][0][0])
 
-        # check cube reference using RigidPrim start
-        # from isaacsim.core.experimental.prims import RigidPrim
+            if terminated[0] or truncated[0]:
+                break
 
-        # cubes = RigidPrim(sim.cube_paths)
-
-        # print("Cube paths:")
-        # print(cubes.paths)
-
-        # check cube reference using RigidPrim end
-
-        # check cube position retrieval start
-        # positions = cubes.get_world_poses()[0].numpy()
-        # print("Cube positions:", positions)
-        # print("Shape:", positions.shape)
-
-        # print(np.allclose(positions, sim.get_cube_positions()))
-
-        # check cube position retrieval end
-
-        #------------- check gripper grab point (tool center point aka tcp) ----------
-        # arm = sim.env.envs[0]._world.arm
-
-        # for name, path in zip(arm.link_names, arm.link_paths[0]):
-        #     print(name, path)   
-        #------------- check gripper grab point (tool center point aka tcp) ---------- 
-
-        # check for exsting tcp start
-        # from isaacsim.core.experimental.utils.stage import get_current_stage
-
-        # stage = get_current_stage()
-
-        # for prim in stage.Traverse():
-        #     path = str(prim.GetPath())
-
-        # if path.startswith("/World/so101"):
-        #     if any(key in path.lower() for key in ["tcp", "grasp", "tool"]):
-        #         print(path)
-        # check for exsting tcp end
-
-        # check fixed jaw moving jaw start
-        # from isaacsim.core.experimental.utils.stage import get_current_stage
-
-        # stage = get_current_stage()
-
-        # for prim in stage.Traverse():
-        #     path = str(prim.GetPath())
-
-        #     if path.startswith((
-        #         "/World/so101/gripper/",
-        #         "/World/so101/moving_jaw_so101_v1/"
-        #     )):
-        #         print(prim.GetTypeName(), path)
-
-        # from isaacsim.core.experimental.prims import XformPrim
-
-        # frame = XformPrim("/World/so101/gripper/gripperframe")
-        # positions, orientations = frame.get_world_poses()
-
-        # print("Frame position:", positions.numpy())
-        # print("Frame orientation:", orientations.numpy())
-
-        # position, orientation = sim.get_gripper_pose()
-
-        # print("Gripper position:", position)
-        # print("Gripper orientation:", orientation)
-        # check fixed jaw moving jaw end (observe that gripperframe might be the tcp)
-
-
-        # visually verify the tcp
-        from pxr import UsdGeom, Gf
-        marker = UsdGeom.Sphere.Define(
-            stage,
-            "/World/so101/gripper/gripperframe/tcp_debug"
-        )
-
-        marker.CreateRadiusAttr(0.003)
-        marker.CreateDisplayColorAttr([Gf.Vec3f(1, 0, 1)])
 
         app = sim.env.envs[0]._world.app
         while app.is_running():
             app.update()
+
     finally:
         sim.env.close()
