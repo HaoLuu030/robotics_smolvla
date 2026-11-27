@@ -39,6 +39,7 @@ class Simulator:
         self.tcp_offset = np.array([0, 0.015, 0.02])
         # define capture_images attribute
         self.capture_images = capture_images
+
     
     def reset(self, seed=None):
         observation, info = self.env.reset(seed=seed)
@@ -101,6 +102,40 @@ class Simulator:
         tcp_position = position + rotation.apply(self.tcp_offset)
         return tcp_position, orientation
 
+    def get_tcp_jacobian(self):
+        world = self.env.envs[0]._world
+
+        link_index = world.arm.link_names.index("gripper")
+
+        jacobian = world.arm.get_jacobian_matrices().numpy()[0, link_index - 1]
+
+        # Retrieve local COM position
+
+        positions, _ = world.arm.get_link_coms(
+            link_indices=[link_index]
+        )
+
+        com_local = positions.numpy()[0, 0]
+
+        # Calculate world COM position
+        position, orientation = self.get_gripper_pose()
+
+        rotation = Rotation.from_quat(orientation[[1, 2, 3,     0]])
+
+        com_world = position + rotation.apply(com_local)
+
+        # Calculate COM-to-TCP offset
+        tcp_position, _ = self.get_tcp_pose()
+        r = tcp_position - com_world
+
+        # Transform Jacobian
+        J_linear = jacobian[:3, :5]
+        J_angular = jacobian[3:, :5]
+
+        J_tcp_linear = J_linear + np.cross(J_angular.T, r).T
+
+        return np.vstack((J_tcp_linear, J_angular))
+
     
     def close(self):
         self.env.close()
@@ -116,43 +151,13 @@ if __name__ == "__main__":
         print("Action space:", sim.env.action_space)
         print("Joint position:", obs["agent_pos"])
         # -------------------initial check end----------------------------------------
-        from controller import Controller
-        initial_joints = obs['agent_pos'][0].copy()
-        target_joints = initial_joints.copy()
-        target_joints[0] += 60
-        controller = Controller(control_frequency=30)
-
-        trajectory = controller.generate_joint_trajectory(
-            initial_joints,
-            target_joints,
-            duration=12.0
-        )
-        start_time = time.perf_counter()
-        steps = 0
-
-        for action in trajectory:
-            obs, reward, terminated, truncated, info = sim.step(action)
-            steps += 1
-
-            if terminated[0] or truncated[0]:
-                break
-
-        elapsed = time.perf_counter() - start_time
-
-        print("Total steps:", steps)
-        print("Real time:", elapsed)
-        print("Simulated time:", steps / 30)
-        print("Steps per second:", steps / elapsed)
-        print("Real-time factor:", (steps / 30) / elapsed)
+        world = sim.env.envs[0]._world
 
 
-
-
-        # Keep the simulation window open
-        app = sim.env.envs[0]._world.app
-
-        while app.is_running():
-            app.update()
+        J_tcp = sim.get_tcp_jacobian()
+        print(J_tcp.shape)
+        print(J_tcp)
+       
 
     finally:
         sim.close()
