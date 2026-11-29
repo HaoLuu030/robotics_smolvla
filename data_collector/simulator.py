@@ -154,9 +154,17 @@ class Simulator:
 
 
 if __name__ == "__main__":
-    sim = Simulator(capture_images=True)
+    sim = Simulator(capture_images=False)
     try:
         obs, info = sim.reset(seed=42)
+
+        from isaacsim.core.utils.viewports import set_camera_view
+
+        set_camera_view(
+            eye=[0.568328, 0.493742, 0.605462],
+            target=[0.074376, -0.000210, 0.111511],
+            camera_prim_path="/OmniverseKit_Persp"
+        )
         # -------------------initial check start-------------------------------
         print('Simulation initalized!')
         print("Observation key:", obs.keys())
@@ -172,25 +180,91 @@ if __name__ == "__main__":
             joint_limits = sim.get_joint_limits()
         )
 
-        current_joints = obs['agent_pos'][0].copy()
+        initial_tcp, _ = sim.get_tcp_pose()
 
-        J_tcp = sim.get_tcp_jacobian()
+        cube_positions, _ = sim.get_cube_poses()
 
-        position_error = np.array(
-            [0.0, 0.0, 0.005]
-        )
+        target_cube = cube_positions[0]
 
-        action = controller.compute_ik_action(
-            current_joints,
-            J_tcp,
-            position_error
-        )
+        approach_offset = np.array([0, 0, 0.1])
 
-        print("Current:", current_joints)
-        print("Action:", action)
-        print("Difference:", action - current_joints)
+        target_position = target_cube + approach_offset
+
+        tolerance = 0.001
+        max_iterations = 300
+
+        for i in range (max_iterations):
+            # perception
+            tcp_position, _ = sim.get_tcp_pose()
+            # error calculation
+            position_error = target_position - tcp_position
+            distance = np.linalg.norm(position_error)
+
+            if i % 10 == 0:
+                print(
+                    f"step {i}: error={distance:.6f}m"
+                )
+
+            if distance < tolerance:
+                print("Target reached!")
+
+                break
+
+            current_joints = obs["agent_pos"][0].copy()
+            J_tcp = sim.get_tcp_jacobian()
+
+            # inverse kinematics
+            delta_q = controller.compute_ik_delta(
+                J_tcp,
+                position_error
+            )
+            action = controller.compute_action(
+                current_joints,
+                delta_q
+            )
+            # execution
+            obs, reward, terminated, truncated, info = sim.step(action)
+
+            # feedback
+            if terminated[0] or truncated[0]:
+                break
+
+
+        final_tcp, _ = sim.get_tcp_pose()
        
-        
+        print("Initial TCP:", initial_tcp)
+        print("Target TCP:", target_position)
+        print("Final TCP:", final_tcp)
+        print("Final error:", np.linalg.norm(target_position - final_tcp))
+
+
+        # tcp_position, tcp_orientation = sim.get_tcp_pose()
+
+        # rotation = Rotation.from_quat(
+        #     tcp_orientation[[1, 2, 3, 0]]
+        # )
+
+        # current_axis = rotation.apply([0, 1, 0])
+        # desired_axis = np.array([0, 0, 1])
+
+        # orientation_error = np.cross(current_axis, desired_axis)
+
+        # alignment_angle = np.arccos(
+        #     np.clip(np.dot(current_axis, desired_axis), -1, 1)
+        # )
+
+        # print("Current axis:", current_axis)
+        # print("Desired axis:", desired_axis)
+        # print("Orientation error:", orientation_error)
+        # print("Alignment angle:", np.rad2deg(alignment_angle))
+
+
+        # Keep the Isaac Sim window open
+        # app = sim.env.envs[0]._world.app
+
+        # while app.is_running():
+        #     app.update()
+
        
 
     finally:
