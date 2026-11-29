@@ -23,6 +23,15 @@ class Controller:
 
         return np.array(trajectory)
 
+    def compute_ik_delta(self, tcp_jacobian, position_error, damping=0.02):
+        J = tcp_jacobian[:3, :]
+
+        delta_q = J.T @ np.linalg.solve(
+            J @ J.T + damping ** 2 * np.eye(3),
+            position_error
+        )
+
+        return delta_q
 
 
 # print("Hello")

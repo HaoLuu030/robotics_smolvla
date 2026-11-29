@@ -93,20 +93,21 @@ class Simulator:
     
     def get_tcp_pose(self):
         from isaacsim.core.experimental.prims import XformPrim
-        frame = XformPrim(self.gripper_frame_path)
-        positions, orientations = frame.get_world_poses()
-        position = positions.numpy()[0]
-        orientation = orientations.numpy()[0]
-        rotation = Rotation.from_quat(orientation[[1, 2, 3, 0]])
+        gripper_frame = XformPrim(self.gripper_frame_path)
+        positions, orientations = gripper_frame.get_world_poses()
+        gripper_position = positions.numpy()[0]
+        gripper_orientation = orientations.numpy()[0]
+        gripper_rotation = Rotation.from_quat(gripper_orientation[[1, 2, 3, 0]])
         # tcp_world = pframe + rframe * ptcp
-        tcp_position = position + rotation.apply(self.tcp_offset)
-        return tcp_position, orientation
+        tcp_position = gripper_position + gripper_rotation.apply(self.tcp_offset)
+        return tcp_position, gripper_orientation
 
     def get_tcp_jacobian(self):
+        # get access to the world
         world = self.env.envs[0]._world
-
+        # get the index of the gripper
         link_index = world.arm.link_names.index("gripper")
-
+        # get the jacobian matrix of the gripper
         jacobian = world.arm.get_jacobian_matrices().numpy()[0, link_index - 1]
 
         # Retrieve local COM position
@@ -151,12 +152,31 @@ if __name__ == "__main__":
         print("Action space:", sim.env.action_space)
         print("Joint position:", obs["agent_pos"])
         # -------------------initial check end----------------------------------------
-        world = sim.env.envs[0]._world
+        
+        
+
+        from controller import Controller
+
+        controller = Controller()
 
 
         J_tcp = sim.get_tcp_jacobian()
-        print(J_tcp.shape)
-        print(J_tcp)
+
+        position_error = np.array([0.0, 0.0, 0.005])
+
+
+        delta_q = controller.compute_ik_delta(
+            J_tcp,
+            position_error
+        )
+
+
+        
+        print("Joint displacement (degrees):", np.rad2deg(delta_q))
+        print("Desired displacement:", position_error)
+        print("Predicted displacement:", J_tcp[:3] @ delta_q)
+       
+        
        
 
     finally:
