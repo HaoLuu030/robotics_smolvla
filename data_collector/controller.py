@@ -25,6 +25,8 @@ class Controller:
 
         return np.array(trajectory)
 
+    # give the joint rotation that robot joints
+    # must rotate to get to the target
     def compute_ik_delta(self, tcp_jacobian, position_error, damping=0.02):
         J = tcp_jacobian[:3, :]
 
@@ -33,9 +35,36 @@ class Controller:
             position_error
         )
 
+        delta_q_deg = np.rad2deg(delta_q)
+
         return delta_q
 
+    def compute_ik_action(self, current_joints, tcp_jacobian,
+                          position_error, max_joint_step=0.5):
+        delta_q = self.compute_ik_delta(
+            tcp_jacobian,
+            position_error
+        )
 
+        delta_q_deg = np.rad2deg(
+            delta_q
+        )
+
+        # limit joint movement per control step
+        delta_q_deg = np.clip(
+            delta_q_deg,
+            -max_joint_step,
+            max_joint_step
+        )
+
+        action = current_joints.copy()
+
+        action[:5] = self.clip_joint_targets(
+            current_joints[:5] + delta_q_deg
+        )
+
+        return action
+    
     # make the controller respect
     # the physical limits of the robot
     def clip_joint_targets(self, joint_targets):

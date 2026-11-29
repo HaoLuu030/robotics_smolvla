@@ -172,14 +172,23 @@ if __name__ == "__main__":
             joint_limits = sim.get_joint_limits()
         )
 
+        current_joints = obs['agent_pos'][0].copy()
 
-        print("Lower limits:", controller.joint_lower_limits)
-        print("Upper limits:", controller.joint_upper_limits)
+        J_tcp = sim.get_tcp_jacobian()
 
-        test_target = np.array([120, -120, 0, 0, 0])
+        position_error = np.array(
+            [0.0, 0.0, 0.005]
+        )
 
+        action = controller.compute_ik_action(
+            current_joints,
+            J_tcp,
+            position_error
+        )
 
-        print("Clipped:", controller.clip_joint_targets(test_target))
+        print("Current:", current_joints)
+        print("Action:", action)
+        print("Difference:", action - current_joints)
        
         
        
