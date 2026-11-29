@@ -62,6 +62,49 @@ class Controller:
                 J @ J.T + damping ** 2 * np.eye(J.shape[0]),
                 error
             )
+
+    def compute_orientation_error(self, current_axis, desired_axis):
+        return np.cross(current_axis, desired_axis)
+
+    def compute_orientation_jacobian(self, tcp_jacobian, current_axis):
+        J_angular = tcp_jacobian[3:, :]
+
+        projection = np.eye(3) - np.outer(
+            current_axis, current_axis
+        )
+
+        return projection @ J_angular
+
+    def compute_pose_ik_delta(
+            self,
+            tcp_jacobian,
+            position_error,
+            orientation_error,
+            current_axis,
+            damping=0.02,
+            orientation_weight=0.1
+    ):
+        J_linear = tcp_jacobian[:3, :]
+
+        J_orientation = self.compute_orientation_jacobian(
+            tcp_jacobian,
+            current_axis
+        )
+
+        J = np.vstack((
+            J_linear,
+            orientation_weight * J_orientation
+        ))
+
+        error = np.concatenate(
+            (
+                position_error,
+                orientation_weight * orientation_error
+            )
+        )
+
+        return self.solve_dls(J, error, damping)
+
     # make the controller respect
     # the physical limits of the robot
     def clip_joint_targets(self, joint_targets):

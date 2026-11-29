@@ -179,91 +179,91 @@ if __name__ == "__main__":
         controller = Controller(
             joint_limits = sim.get_joint_limits()
         )
-
-        initial_tcp, _ = sim.get_tcp_pose()
-
         cube_positions, _ = sim.get_cube_poses()
 
-        target_cube = cube_positions[0]
-
-        approach_offset = np.array([0, 0, 0.1])
-
-        target_position = target_cube + approach_offset
-
+        target_position = cube_positions[0] + np.array(
+            [0., 0., 0]
+        )
         tolerance = 0.001
+        orientation_tolerance = 2.0
         max_iterations = 300
 
-        for i in range (max_iterations):
-            # perception
-            tcp_position, _ = sim.get_tcp_pose()
-            # error calculation
+        desired_axis = np.array([0., 0., 1.])
+
+        for i in range(max_iterations):
+
+            tcp_position, tcp_orientation = sim.get_tcp_pose()
+
+            rotation = Rotation.from_quat(
+                tcp_orientation[[1, 2, 3, 0]]
+            )
+
+            current_axis = rotation.apply([0., 1., 0.])
+
             position_error = target_position - tcp_position
+
+            orientation_error = controller.compute_orientation_error(
+                current_axis,
+                desired_axis
+            )
+
             distance = np.linalg.norm(position_error)
+
+            alignment_angle = np.rad2deg(
+                np.arccos(
+                    np.clip(np.dot(current_axis, desired_axis), -1., 1.)
+                )
+            )
 
             if i % 10 == 0:
                 print(
-                    f"step {i}: error={distance:.6f}m"
+                    f"Step {i}: "
+                    f"Position error={distance:.6f} m, "
+                    f"Orientation error={alignment_angle:.2f} deg"
                 )
 
-            if distance < tolerance:
-                print("Target reached!")
-
+            if (
+                distance < tolerance
+                and alignment_angle < orientation_tolerance
+            ):
+                print("Target pose reached!")
                 break
 
             current_joints = obs["agent_pos"][0].copy()
+
             J_tcp = sim.get_tcp_jacobian()
 
-            # inverse kinematics
-            delta_q = controller.compute_ik_delta(
+            delta_q = controller.compute_pose_ik_delta(
                 J_tcp,
-                position_error
+                position_error,
+                orientation_error,
+                current_axis
             )
+
             action = controller.compute_action(
                 current_joints,
                 delta_q
             )
-            # execution
+
+            if i == 150:
+                print("Current joints:", current_joints[:5])
+                print("Lower limits:", controller.joint_lower_limits)
+                print("Upper limits:", controller.joint_upper_limits)
+                print("Requested delta:", np.rad2deg(delta_q))
+                print("Commanded joints:", action[:5])
+
             obs, reward, terminated, truncated, info = sim.step(action)
 
-            # feedback
             if terminated[0] or truncated[0]:
                 break
-
-
-        final_tcp, _ = sim.get_tcp_pose()
-       
-        print("Initial TCP:", initial_tcp)
-        print("Target TCP:", target_position)
-        print("Final TCP:", final_tcp)
-        print("Final error:", np.linalg.norm(target_position - final_tcp))
-
-
-        # tcp_position, tcp_orientation = sim.get_tcp_pose()
-
-        # rotation = Rotation.from_quat(
-        #     tcp_orientation[[1, 2, 3, 0]]
-        # )
-
-        # current_axis = rotation.apply([0, 1, 0])
-        # desired_axis = np.array([0, 0, 1])
-
-        # orientation_error = np.cross(current_axis, desired_axis)
-
-        # alignment_angle = np.arccos(
-        #     np.clip(np.dot(current_axis, desired_axis), -1, 1)
-        # )
-
-        # print("Current axis:", current_axis)
-        # print("Desired axis:", desired_axis)
-        # print("Orientation error:", orientation_error)
-        # print("Alignment angle:", np.rad2deg(alignment_angle))
+        
 
 
         # Keep the Isaac Sim window open
-        # app = sim.env.envs[0]._world.app
+        app = sim.env.envs[0]._world.app
 
-        # while app.is_running():
-        #     app.update()
+        while app.is_running():
+            app.update()
 
        
 
