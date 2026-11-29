@@ -2,8 +2,10 @@ import numpy as np
 
 
 class Controller:
-    def __init__(self, control_frequency=30):
+    def __init__(self, joint_limits, control_frequency=30):
         self.control_frequency = control_frequency
+
+        self.joint_lower_limits, self.joint_upper_limits = joint_limits
 
     def generate_joint_trajectory(self, initial, target, duration):
         # Specify trajectory duration in seconds instead of a fixed number
@@ -32,6 +34,18 @@ class Controller:
         )
 
         return delta_q
+
+
+    # make the controller respect
+    # the physical limits of the robot
+    def clip_joint_targets(self, joint_targets):
+        return np.clip(
+            joint_targets,
+            self.joint_lower_limits,
+            self.joint_upper_limits
+        )
+
+        
 
 
 # print("Hello")

@@ -137,6 +137,17 @@ class Simulator:
 
         return np.vstack((J_tcp_linear, J_angular))
 
+
+    def get_joint_limits(self):
+
+            
+            world = self.env.envs[0]._world
+    
+            lower = np.rad2deg(world.lo[:5])
+            upper = np.rad2deg(world.hi[:5])
+    
+            return lower, upper
+
     
     def close(self):
         self.env.close()
@@ -157,24 +168,18 @@ if __name__ == "__main__":
 
         from controller import Controller
 
-        controller = Controller()
-
-
-        J_tcp = sim.get_tcp_jacobian()
-
-        position_error = np.array([0.0, 0.0, 0.005])
-
-
-        delta_q = controller.compute_ik_delta(
-            J_tcp,
-            position_error
+        controller = Controller(
+            joint_limits = sim.get_joint_limits()
         )
 
 
-        
-        print("Joint displacement (degrees):", np.rad2deg(delta_q))
-        print("Desired displacement:", position_error)
-        print("Predicted displacement:", J_tcp[:3] @ delta_q)
+        print("Lower limits:", controller.joint_lower_limits)
+        print("Upper limits:", controller.joint_upper_limits)
+
+        test_target = np.array([120, -120, 0, 0, 0])
+
+
+        print("Clipped:", controller.clip_joint_targets(test_target))
        
         
        
