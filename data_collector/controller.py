@@ -2,7 +2,7 @@ import numpy as np
 
 
 class Controller:
-    def __init__(self, joint_limits, control_frequency=30):
+    def __init__(self, joint_limits, control_frequency=60):
         self.control_frequency = control_frequency
 
         self.joint_lower_limits, self.joint_upper_limits = joint_limits
@@ -37,7 +37,7 @@ class Controller:
         )
 
     def compute_action(self, current_joints, delta_q,
-                          max_joint_step=0.5):
+                          max_joint_step=0.5, gripper_target=None):
         delta_q_deg = np.rad2deg(delta_q)
 
 
@@ -52,6 +52,12 @@ class Controller:
         action[:5] = self.clip_joint_targets(
             current_joints[:5] + delta_q_deg
         )
+
+        if gripper_target is not None:
+            action = self.compute_gripper_action(
+                action,
+                gripper_target
+            )
 
         return action
 
@@ -113,6 +119,17 @@ class Controller:
             self.joint_lower_limits,
             self.joint_upper_limits
         )
+
+    def compute_gripper_action(
+            self,
+            current_joints,
+            gripper_target
+    ):
+        action = current_joints.copy()
+
+        action[5] = np.clip(gripper_target, 0.0, 100.0)
+
+        return action 
 
         
 
