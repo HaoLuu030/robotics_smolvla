@@ -24,7 +24,8 @@ from config import (
     GRASP_HEIGHT,
     LIFT_HEIGHT,
     MIN_CUBE_LIFT,
-    BOX_CENTER
+    BOX_CENTER,
+    ACTIVE_CUBE_INDICES
 )
 
 
@@ -63,10 +64,15 @@ class Collector:
         randomizer_seed=42
     ):
 
+        if TARGET_CUBE_INDEX not in ACTIVE_CUBE_INDICES:
+            raise ValueError("Target cube must be active!")
+        
         observation, info = self.sim.initialize_environment(
             simulator_seed=simulator_seed,
             randomizer_seed=randomizer_seed
         )
+
+        self.sim.set_active_cubes(ACTIVE_CUBE_INDICES)
 
         self.controller = Controller(
             joint_limits=self.sim.get_joint_limits()
@@ -177,10 +183,7 @@ class Collector:
                 self.transition_to(TaskState.FAILED)
         elif self.state == TaskState.DESCEND:
 
-            observation, success = self.move_gripper(
-                observation,
-                GRIPPER_CLOSED
-            )
+            observation, success = observation, success = self.close_gripper(observation)
 
             if success:
                 self.transition_to(TaskState.CLOSE)
@@ -241,11 +244,19 @@ class Collector:
                 self.transition_to(TaskState.FAILED)
         elif self.state == TaskState.TRANSFER:
 
-            observation, success = self.move_gripper(
-            observation,
-            GRIPPER_OPEN,
-            num_steps=15
-        )
+            tcp_position, _ = self.sim.get_tcp_pose()
+
+            release_position = (
+                tcp_position - np.array([0., 0., 0.015])
+            )
+
+            observation, success = self.move_to_tcp_position(
+                observation,
+                release_position,
+                gripper_target=GRIPPER_CLOSED
+            )
+
+            observation, success = self.open_gripper(observation)
 
             if success:
                 self.transition_to(TaskState.RELEASE)
@@ -366,9 +377,7 @@ class Collector:
         gripper_target,
         num_steps=20
     ):
-        start = time.perf_counter()
-
-        print("[GRIPPER] Closing...")
+        
 
         # Your existing gripper loop
 
@@ -387,14 +396,24 @@ class Collector:
 
             if terminated[0] or truncated[0]:
                 return observation, False
-        print(
-            f"[GRIPPER] Finished in "
-            f"{time.perf_counter() - start:.3f} seconds"
-)
+
 
         return observation, True
 
+    def open_gripper(self, observation):
+        return self.move_gripper(
+            observation,
+            GRIPPER_OPEN,
+            num_steps=10
+        )
 
+
+    def close_gripper(self, observation):
+        return self.move_gripper(
+            observation,
+            GRIPPER_CLOSED,
+            num_steps=5
+        )
 
 
 

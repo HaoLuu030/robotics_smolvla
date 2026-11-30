@@ -221,6 +221,65 @@ class Simulator:
 
         return positions
 
+    def set_active_cubes(self, cube_indices: list[int]):
+
+        from pxr import UsdGeom, UsdPhysics
+        from isaacsim.core.experimental.utils.stage import get_current_stage
+
+        # Validate indices
+        if any(
+            not isinstance(i, (int, np.integer))
+            or i < 0
+            or i >= len(self.cube_paths)
+            for i in cube_indices
+        ):
+            raise IndexError("Invalid cube index")
+
+        active_indices = set(cube_indices)
+
+        stage = get_current_stage()
+        world = self.env.envs[0]._world
+
+        for i, path in enumerate(self.cube_paths):
+
+            prim = stage.GetPrimAtPath(path)
+
+            if not prim.IsValid():
+                raise RuntimeError(f"Invalid cube: {path}")
+
+            active = i in active_indices
+
+            # Visibility
+            UsdGeom.Imageable(prim).GetVisibilityAttr().Set(
+                UsdGeom.Tokens.inherited
+                if active else UsdGeom.Tokens.invisible
+            )
+
+            # Collision
+            UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Set(
+                active
+            )
+
+            # Freeze inactive cubes
+            UsdPhysics.RigidBodyAPI(prim).GetKinematicEnabledAttr().Set(
+                not active
+            )
+
+        # Reset velocities of active cubes
+        if active_indices:
+            indices = sorted(active_indices)
+            zeros = np.zeros((len(indices), 3))
+
+            world.cubes.set_velocities(
+                zeros,
+                zeros,
+                indices=indices
+            )
+
+        world.app.update()
+
+        print(f"Active cubes: {sorted(active_indices)}")
+
     def settle (self, observation, num_steps=10):
         hold_action = observation['agent_pos'][0].copy()
 
@@ -255,6 +314,9 @@ if __name__ == "__main__":
         )
 
         positions, orientations = sim.get_cube_poses()
+        from config import TARGET_CUBE_INDEX
+
+        sim.set_active_cube(TARGET_CUBE_INDEX)
 
         print("Cube positions:\n", positions)
         print("Cube orientations:\n", orientations)
