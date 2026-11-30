@@ -62,14 +62,14 @@ class Collector:
         )
 
     def initialize_episode(
-        self,
-        simulator_seed=42,
-        randomizer_seed=42
-    ):
+    self,
+    simulator_seed=42,
+    randomizer_seed=42
+):
 
         if TARGET_CUBE_INDEX not in ACTIVE_CUBE_INDICES:
             raise ValueError("Target cube must be active!")
-        
+
         observation, info = self.sim.initialize_environment(
             simulator_seed=simulator_seed,
             randomizer_seed=randomizer_seed
@@ -77,30 +77,57 @@ class Collector:
 
         self.sim.set_active_cubes(ACTIVE_CUBE_INDICES)
 
-        self.recorder.start_episode(
-        initial_observation=observation,
-        initial_images=self.sim.get_camera_images(),
-        metadata={
-            "task": "Pick up the selected cube and place it in the box.",
-            "simulator_seed": simulator_seed,
-            "randomizer_seed": randomizer_seed,
-            "active_cube_indices": ACTIVE_CUBE_INDICES,
-            "target_cube_index": TARGET_CUBE_INDEX
-        }
-    )
+        # Refresh scene and camera buffers
+        hold_action = observation["agent_pos"][0].copy()
 
+        observation, reward, terminated, truncated, info = (
+            self.sim.step(hold_action)
+        )
+
+        # Initialize controller BEFORE moving the robot
         self.controller = Controller(
             joint_limits=self.sim.get_joint_limits()
         )
 
-        self.ready_joints = observation["agent_pos"][0].copy()
-
+        # Move robot to HOME before recording
         observation = self.move_to_joint_configuration(
             observation,
-            self.home_joints
+            self.home_joints,
+            duration=1.5
         )
 
+        # Verify HOME position
+        joint_error = np.max(
+            np.abs(
+                self.home_joints - observation["agent_pos"][0]
+            )
+        )
+
+        print("Initial HOME joint error:", joint_error)
+
+        if joint_error >= 0.5:
+            raise RuntimeError("Robot failed to reach HOME position!")
+
+        self.ready_joints = observation["agent_pos"][0].copy()
+
+        # Capture images after reaching HOME
+        initial_images = self.sim.get_camera_images()
+
+        # Set initial FSM state
         self.state = TaskState.HOME
+
+        # Start recording
+        self.recorder.start_episode(
+            initial_observation=observation,
+            initial_images=initial_images,
+            metadata={
+                "task": "Pick up the selected cube and place it in the box.",
+                "simulator_seed": simulator_seed,
+                "randomizer_seed": randomizer_seed,
+                "active_cube_indices": ACTIVE_CUBE_INDICES,
+                "target_cube_index": TARGET_CUBE_INDEX
+            }
+        )
 
         return observation, info
 
@@ -154,9 +181,15 @@ class Collector:
                 + np.array([0., 0., APPROACH_HEIGHT])
             )
 
+            # Hold the gripper at its current position
+            current_gripper = float(
+                observation["agent_pos"][0][-1]
+            )
+
             observation, success = self.move_to_tcp_position(
                 observation,
-                target_position
+                target_position,
+                gripper_target=current_gripper
             )
 
             if success:
@@ -198,7 +231,7 @@ class Collector:
                 self.transition_to(TaskState.FAILED)
         elif self.state == TaskState.DESCEND:
 
-            observation, success = observation, success = self.close_gripper(observation)
+            observation, success = self.close_gripper(observation)
 
             if success:
                 self.transition_to(TaskState.CLOSE)
@@ -333,7 +366,8 @@ class Collector:
                 done=done
             )
 
-            return observation, reward, terminated, truncated, info
+        # Always return, whether recording is active or not
+        return observation, reward, terminated, truncated, info
 
     def move_to_tcp_position(
     self,
