@@ -96,7 +96,7 @@ class Simulator:
         from isaacsim.core.experimental.prims import XformPrim
         gripper = XformPrim(self.gripper_path)
         positions, orientations = gripper.get_world_poses()
-        print(positions[0].numpy())
+        # print(positions[0].numpy())
         # return only one item because there is only one gripper
         return positions[0].numpy(), orientations[0].numpy()
     
@@ -221,7 +221,7 @@ class Simulator:
 
         return positions
 
-    def settle (self, observation, num_steps=30):
+    def settle (self, observation, num_steps=10):
         hold_action = observation['agent_pos'][0].copy()
 
         for _ in range(num_steps):
