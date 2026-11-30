@@ -76,7 +76,22 @@ class Simulator:
 
 
         return obs, reward, terminated, truncated, info
-    
+
+    def initialize_environment(
+            self,
+            simulator_seed=42,
+            randomizer_seed=42
+    ):
+        # reset environment
+        observation, info = self.reset(seed=simulator_seed)
+        # randomize cube position
+        self.randomize_cube_poses(seed=randomizer_seed)
+        # settle observation
+        observation = self.settle(observation)
+
+        return observation, info
+
+    # robot methods
     def get_gripper_pose(self):
         from isaacsim.core.experimental.prims import XformPrim
         gripper = XformPrim(self.gripper_path)
@@ -189,61 +204,129 @@ class Simulator:
             angular_velocities=np.zeros((len(self.cube_paths), 3))
         )
 
+    def randomize_cube_poses(self, seed):
+        from randomizer import sample_cube_positions
+
+        positions = sample_cube_positions(
+        seed=seed,
+        num_cubes=len(self.cube_paths)
+        )
+
+        orientations = np.tile(
+        [1., 0., 0., 0.],
+        (len(self.cube_paths), 1)
+        )
+
+        self.set_cube_poses(positions, orientations)
+
+        return positions
+
+    def settle (self, observation, num_steps=30):
+        hold_action = observation['agent_pos'][0].copy()
+
+        for _ in range(num_steps):
+
+            observation, reward, terminated, truncated, info = self.step(
+                hold_action
+            )
+
+            if terminated[0] or truncated[0]:
+                raise RuntimeError("Episode ended during settling")
+
+        return observation
     
     def close(self):
         self.env.close()
 
 
 if __name__ == "__main__":
+
     sim = Simulator(capture_images=True)
+
     try:
-        obs, info = sim.reset(seed=42)
+
+        # ==================================================
+        # 1. Initialize Simulator
+        # ==================================================
+
+        obs, info = sim.initialize_environment(
+            simulator_seed=42,
+            randomizer_seed=42
+        )
+
+        positions, orientations = sim.get_cube_poses()
+
+        print("Cube positions:\n", positions)
+        print("Cube orientations:\n", orientations)
+        print("Joint positions:", obs["agent_pos"])
+
+
+        # ==================================================
+        # 2. Configure Viewport
+        # ==================================================
 
         from isaacsim.core.utils.viewports import set_camera_view
+
         app = sim.env.envs[0]._world.app
 
-        # Allow the viewport to initialize
         for _ in range(60):
             app.update()
 
-        # Set our preferred camera position
         set_camera_view(
             eye=[0.568328, 0.493742, 0.605462],
             target=[0.074376, -0.000210, 0.111511],
-           camera_prim_path="/OmniverseKit_Persp"
+            camera_prim_path="/OmniverseKit_Persp"
         )
 
-        # Allow the viewport to update
         for _ in range(30):
             app.update()
 
-        # -------------------initial check start-------------------------------
-        print('Simulation initalized!')
-        print("Observation key:", obs.keys())
-        print("Action space:", sim.env.action_space)
-        print("Joint position:", obs["agent_pos"])
-        # -------------------initial check end----------------------------------------
-        
-        positions, _ = sim.get_cube_poses()
 
-        print("Before:\n", positions)
+        # ==================================================
+        # 3. Randomize Environment
+        # ==================================================
 
-        new_positions = positions.copy()
-        new_positions[:, 0] += 0.03
+        randomizer_seed = 42
 
-        sim.set_cube_poses(new_positions)
+        expected_positions = sim.randomize_cube_poses(
+            seed=randomizer_seed
+        )
 
-        positions, _ = sim.get_cube_poses()
+        print("\nRandomizer seed:", randomizer_seed)
+        print("Expected cube positions:\n", expected_positions)
 
-        print("After:\n", positions)
 
-        # # Keep the Isaac Sim window open
-        # app = sim.env.envs[0]._world.app
+        # ==================================================
+        # 4. Physics Settling
+        # ==================================================
+
+        obs = sim.settle(obs, num_steps=30)
+
+
+        # ==================================================
+        # 5. Verify Cube Stability
+        # ==================================================
+
+        actual_positions, orientations = sim.get_cube_poses()
+
+        displacement = np.linalg.norm(
+            actual_positions - expected_positions,
+            axis=1
+        )
+
+        print("\nActual cube positions:\n", actual_positions)
+        print("Cube orientations:\n", orientations)
+        print("Cube displacement:", displacement)
+        print("Stable:", np.all(displacement < 0.001))
+
+
+        # ==================================================
+        # 6. Keep Viewport Open (Optional)
+        # ==================================================
 
         # while app.is_running():
         #     app.update()
 
-       
 
     finally:
         sim.close()

@@ -8,3 +8,16 @@ HOME_JOINTS = np.array([
     -1.62,   # Wrist roll
     0.0      # Gripper closed
 ], dtype=np.float32)
+
+# Original spawning boundaries (meters)
+CUBE_X_RANGE = (0.17, 0.29)
+CUBE_Y_RANGE = (-0.14, 0.14)
+
+# Object geometry
+CUBE_SIZE = 0.03
+BOX_CENTER = (0.22, 0.125)
+BOX_RADIUS = np.hypot(0.049, 0.049)
+
+# Reserved robot clearance region
+HOME_EXCLUSION_CENTER = (0.172, 0.0)
+HOME_EXCLUSION_RADIUS = 0.05
