@@ -31,3 +31,8 @@ __pycache__/
 # IDE settings
 .vscode/
 .idea/
+
+# Recorded robot demonstrations
+/data/
+
+record_test.py

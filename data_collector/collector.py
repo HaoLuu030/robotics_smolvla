@@ -2,7 +2,7 @@ from simulator import Simulator
 from controller import Controller
 from config import HOME_JOINTS
 from enum import Enum, auto
-import time
+from recorder import EpisodeRecorder
 
 
 import numpy as np
@@ -57,6 +57,9 @@ class Collector:
         self.home_joints = HOME_JOINTS.copy()
 
         self.state = None
+        self.recorder = EpisodeRecorder(
+            fps=self.sim.env.envs[0].fps
+        )
 
     def initialize_episode(
         self,
@@ -73,6 +76,18 @@ class Collector:
         )
 
         self.sim.set_active_cubes(ACTIVE_CUBE_INDICES)
+
+        self.recorder.start_episode(
+        initial_observation=observation,
+        initial_images=self.sim.get_camera_images(),
+        metadata={
+            "task": "Pick up the selected cube and place it in the box.",
+            "simulator_seed": simulator_seed,
+            "randomizer_seed": randomizer_seed,
+            "active_cube_indices": ACTIVE_CUBE_INDICES,
+            "target_cube_index": TARGET_CUBE_INDEX
+        }
+    )
 
         self.controller = Controller(
             joint_limits=self.sim.get_joint_limits()
@@ -107,7 +122,7 @@ class Collector:
         for action in trajectory:
 
             observation, reward, terminated, truncated, info = (
-                self.sim.step(action)
+                self.step_and_record(action)
             )
 
             if terminated[0] or truncated[0]:
@@ -285,10 +300,40 @@ class Collector:
 
             if joint_error < 0.5:
                 self.transition_to(TaskState.DONE)
+                self.recorder.finish_episode(
+                success=self.state == TaskState.DONE
+            )
             else:
                 self.transition_to(TaskState.FAILED)
+
+                self.recorder.finish_episode(
+            success=self.state == TaskState.DONE
+            )
         return observation
 
+
+    def step_and_record(self, action):
+
+        observation, reward, terminated, truncated, info = (
+            self.sim.step(action)
+        )
+
+        if self.recorder.active:
+
+            images = self.sim.get_camera_images()
+
+            done = bool(
+                terminated[0] or truncated[0]
+            )
+
+            self.recorder.record_transition(
+                action=action,
+                next_observation=observation,
+                next_images=images,
+                done=done
+            )
+
+            return observation, reward, terminated, truncated, info
 
     def move_to_tcp_position(
     self,
@@ -359,7 +404,7 @@ class Collector:
 
             # Execute action
             observation, reward, terminated, truncated, info = (
-                self.sim.step(action)
+                self.step_and_record(action)
             )
 
             if terminated[0] or truncated[0]:
@@ -391,7 +436,7 @@ class Collector:
         for _ in range(num_steps):
 
             observation, reward, terminated, truncated, info = (
-                self.sim.step(action)
+                self.step_and_record(action)
             )
 
             if terminated[0] or truncated[0]:

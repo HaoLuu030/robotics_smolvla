@@ -293,6 +293,25 @@ class Simulator:
                 raise RuntimeError("Episode ended during settling")
 
         return observation
+
+    # Camera method:
+
+    def get_camera_images(self):
+
+        world = self.env.envs[0]._world
+
+        images = {}
+
+        for name, sensor in world.cameras.items():
+
+            rgb_data, metadata = sensor.get_data("rgb")
+
+            if rgb_data is None:
+                raise RuntimeError(f"No image received from {name} camera")
+
+            images[name] = rgb_data.numpy()
+
+        return images
     
     def close(self):
         self.env.close()
@@ -313,73 +332,19 @@ if __name__ == "__main__":
             randomizer_seed=42
         )
 
-        positions, orientations = sim.get_cube_poses()
-        from config import TARGET_CUBE_INDEX
-
-        sim.set_active_cube(TARGET_CUBE_INDEX)
-
-        print("Cube positions:\n", positions)
-        print("Cube orientations:\n", orientations)
-        print("Joint positions:", obs["agent_pos"])
-
-
-        # ==================================================
-        # 2. Configure Viewport
+         # ==================================================
+        # 2. Test camera
         # ==================================================
 
-        from isaacsim.core.utils.viewports import set_camera_view
+        images = sim.get_camera_images()
 
-        app = sim.env.envs[0]._world.app
+        for name, image in images.items():
+            print(f"{name}:")
+            print("Shape:", image.shape)
+            print("Data type:", image.dtype)
+        
 
-        for _ in range(60):
-            app.update()
-
-        set_camera_view(
-            eye=[0.568328, 0.493742, 0.605462],
-            target=[0.074376, -0.000210, 0.111511],
-            camera_prim_path="/OmniverseKit_Persp"
-        )
-
-        for _ in range(30):
-            app.update()
-
-
-        # ==================================================
-        # 3. Randomize Environment
-        # ==================================================
-
-        randomizer_seed = 42
-
-        expected_positions = sim.randomize_cube_poses(
-            seed=randomizer_seed
-        )
-
-        print("\nRandomizer seed:", randomizer_seed)
-        print("Expected cube positions:\n", expected_positions)
-
-
-        # ==================================================
-        # 4. Physics Settling
-        # ==================================================
-
-        obs = sim.settle(obs, num_steps=30)
-
-
-        # ==================================================
-        # 5. Verify Cube Stability
-        # ==================================================
-
-        actual_positions, orientations = sim.get_cube_poses()
-
-        displacement = np.linalg.norm(
-            actual_positions - expected_positions,
-            axis=1
-        )
-
-        print("\nActual cube positions:\n", actual_positions)
-        print("Cube orientations:\n", orientations)
-        print("Cube displacement:", displacement)
-        print("Stable:", np.all(displacement < 0.001))
+    
 
 
         # ==================================================
