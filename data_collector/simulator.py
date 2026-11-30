@@ -2,6 +2,7 @@ import sys
 from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
+from config import HOME_JOINTS
 
 # project path
 PROJECT_ROOT= Path(__file__).resolve().parent.parent
@@ -76,13 +77,6 @@ class Simulator:
 
         return obs, reward, terminated, truncated, info
     
-    def get_cube_poses(self):
-        from isaacsim.core.experimental.prims import RigidPrim
-        cubes = RigidPrim(self.cube_paths)
-        positions, orientations = cubes.get_world_poses()
-        # return the positions and orientations of the 4 cubes
-        return positions.numpy(), orientations.numpy()
-    
     def get_gripper_pose(self):
         from isaacsim.core.experimental.prims import XformPrim
         gripper = XformPrim(self.gripper_path)
@@ -151,6 +145,50 @@ class Simulator:
     
             return lower, upper
 
+
+    # Cube methods
+
+    def get_cube_poses(self):
+            from isaacsim.core.experimental.prims import RigidPrim
+            cubes = RigidPrim(self.cube_paths)
+            positions, orientations = cubes.get_world_poses()
+            # return the positions and orientations of the 4 cubes
+            return positions.numpy(), orientations.numpy()
+
+
+    def set_cube_pose(self, cube_index, position, orientation=None):
+        from isaacsim.core.experimental.prims import RigidPrim
+
+        cubes = RigidPrim(self.cube_paths)
+
+        cubes.set_world_poses(
+            positions=position,
+            orientations=orientation,
+            indices=[cube_index]
+        )
+
+
+        cubes.set_velocities(
+            linear_velocities=np.zeros((1, 3)),
+            angular_velocities=np.zeros((1, 3)),
+            indices=[cube_index]
+        )
+
+    def set_cube_poses(self, positions, orientations=None):
+        from isaacsim.core.experimental.prims import RigidPrim
+
+        cubes = RigidPrim(self.cube_paths)
+
+        cubes.set_world_poses(
+            positions=positions,
+            orientations=orientations
+        )
+
+        cubes.set_velocities(
+            linear_velocities=np.zeros((len(self.cube_paths), 3)),
+            angular_velocities=np.zeros((len(self.cube_paths), 3))
+        )
+
     
     def close(self):
         self.env.close()
@@ -186,136 +224,24 @@ if __name__ == "__main__":
         print("Joint position:", obs["agent_pos"])
         # -------------------initial check end----------------------------------------
         
-        
-        #  Control loop start
-        from controller import Controller
+        positions, _ = sim.get_cube_poses()
 
-        controller = Controller(
-            joint_limits = sim.get_joint_limits()
-        )
-#         cube_positions, _ = sim.get_cube_poses()
+        print("Before:\n", positions)
 
-#         approach_position = cube_positions[0] + np.array(
-#             [0., 0., 0.05]
-#         )
-#         tolerance = 0.001
-#         orientation_tolerance = 2.0
-#         max_iterations = 300
+        new_positions = positions.copy()
+        new_positions[:, 0] += 0.03
 
-#         grasp_position = cube_positions[0] + np.array(
-#     [0., 0., 0.01]
-# )
+        sim.set_cube_poses(new_positions)
 
-#         target_position = approach_position.copy()
+        positions, _ = sim.get_cube_poses()
 
-#         stage = "approach"
-
-#         desired_axis = np.array([0., 0., 1.])
-
-#         for i in range(max_iterations):
-
-#             tcp_position, tcp_orientation = sim.get_tcp_pose()
-
-#             rotation = Rotation.from_quat(
-#                 tcp_orientation[[1, 2, 3, 0]]
-#             )
-
-#             current_axis = rotation.apply([0., 1., 0.])
-
-#             position_error = target_position - tcp_position
-
-#             orientation_error = controller.compute_orientation_error(
-#                 current_axis,
-#                 desired_axis
-#             )
-
-#             distance = np.linalg.norm(position_error)
-
-#             alignment_angle = np.rad2deg(
-#                 np.arccos(
-#                     np.clip(np.dot(current_axis, desired_axis), -1., 1.)
-#                 )
-#             )
-
-#             if i % 10 == 0:
-#                 print(
-#                     f"Step {i}: "
-#                     f"Position error={distance:.6f} m, "
-#                     f"Orientation error={alignment_angle:.2f} deg"
-#                 )
-
-#             if (
-#                 distance < tolerance
-#                 and alignment_angle < orientation_tolerance
-#             ):
-#                 if stage == "approach":
-#                     print("approach position reached!")
-#                     target_position = grasp_position.copy()
-#                     stage="desend"
-#                     continue
-#                 print("Target pose reached!")
-#                 break
-
-#             current_joints = obs["agent_pos"][0].copy()
-
-#             J_tcp = sim.get_tcp_jacobian()
-
-#             delta_q = controller.compute_pose_ik_delta(
-#                 J_tcp,
-#                 position_error,
-#                 orientation_error,
-#                 current_axis
-#             )
-
-#             action = controller.compute_action(
-#                 current_joints,
-#                 delta_q,
-#                 gripper_target=100
-#             )
-
-#             if i == 150:
-#                 print("Current joints:", current_joints[:5])
-#                 print("Lower limits:", controller.joint_lower_limits)
-#                 print("Upper limits:", controller.joint_upper_limits)
-#                 print("Requested delta:", np.rad2deg(delta_q))
-#                 print("Commanded joints:", action[:5])
-
-#             obs, reward, terminated, truncated, info = sim.step(action)
-
-#             if terminated[0] or truncated[0]:
-#                 break
-        # control loop end
-
-
-        ready_joints = obs['agent_pos'][0].copy()
-
-        home_joints = ready_joints.copy()
-
-        home_joints[2] = 90
-        home_joints[1] = -98
-        home_joints[3] = 67
-
-        trajectory = controller.generate_joint_trajectory(
-            ready_joints,
-            home_joints,
-            duration=3.0
-        )
-
-        for action in trajectory:
-            obs, reward, terminated, truncated, info = sim.step(action)
-
-            if terminated[0] or truncated[0]:
-                break
-
-        print("Ready joints:", ready_joints)
-        print("Target home joints:", home_joints)
-        print("Actual joints:", obs["agent_pos"][0])
+        print("After:\n", positions)
 
         # # Keep the Isaac Sim window open
-        app = sim.env.envs[0]._world.app
+        # app = sim.env.envs[0]._world.app
 
-        while app.is_running():
-            app.update()
+        # while app.is_running():
+        #     app.update()
 
        
 
