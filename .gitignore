@@ -11,6 +11,12 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+/build/
+/dist/
 
 # Generated robotics datasets and outputs
 /datasets/
@@ -24,6 +30,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+/.aws/
 
 # Generated files
 /project_architecture.txt
@@ -31,6 +38,10 @@ __pycache__/
 # IDE settings
 .vscode/
 .idea/
+/.agents/
+/.codex/
+.DS_Store
+Thumbs.db
 
 # Recorded robot demonstrations
 /data/

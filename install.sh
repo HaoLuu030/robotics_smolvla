@@ -2,12 +2,8 @@
 
 set -euo pipefail
 
-# Locate the project root
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$PROJECT_ROOT"
-
 # Define environment location
-ENV_PATH="$PROJECT_ROOT/conda/envs/so101-isaac"
+ENV_PATH="$HOME/miniconda3/envs/robotics_smolvla"
 
 # Check prerequisites
 command -v conda >/dev/null || {

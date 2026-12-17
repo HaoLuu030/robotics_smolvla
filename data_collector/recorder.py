@@ -3,6 +3,8 @@ import time
 import numpy as np
 
 from pathlib import Path
+from shutil import rmtree
+from tempfile import mkdtemp
 from PIL import Image
 
 
@@ -39,13 +41,8 @@ class EpisodeRecorder:
             except ValueError:
                 continue
 
-        episode_id = max(existing, default=-1) + 1
-
-        self.episode_dir = (
-            self.root_dir / f"episode_{episode_id:03d}"
-        )
-
-        self.episode_dir.mkdir(parents=True)
+        episode_id = max(existing, default=0) + 1
+        self.episode_dir = Path(mkdtemp(prefix=".attempt-", dir=self.root_dir))
 
         # Create camera directories
         self.image_dirs = {}
@@ -170,9 +167,15 @@ class EpisodeRecorder:
 
         self.step_index += 1
 
-    def finish_episode(self, success):
+    def finish_episode(self, success, *, failure_reason=None):
 
         if not self.active:
+            return
+
+        if not success:
+            rmtree(self.episode_dir)
+            self.active = False
+            print(f"[RECORDER] Failed attempt discarded. Reason: {failure_reason or 'placement failed'}.")
             return
 
         # Verify temporal alignment
@@ -186,7 +189,9 @@ class EpisodeRecorder:
 
         np.save(
             self.episode_dir / "actions.npy",
-            np.stack(self.actions)
+            np.stack(self.actions) if self.actions else np.empty(
+                (0, *self.states[0].shape), dtype=np.float32
+            )
         )
 
         np.save(
@@ -210,15 +215,17 @@ class EpisodeRecorder:
         )       
 
         self.metadata.update({
-            "status": "completed" if success else "failed",
-            "success": bool(success),
+            "status": "completed",
+            "success": True,
             "num_observations": len(self.states),
             "num_actions": len(self.actions),
             "end_time": time.time()
         })
-
         self._save_metadata()
 
+        destination = self.root_dir / f"episode_{self.metadata['episode_id']:03d}"
+        self.episode_dir.rename(destination)
+        self.episode_dir = destination
         self.active = False
 
         print(

@@ -1,6 +1,10 @@
 import numpy as np
 
 
+def quintic_progress(u):
+    return u**3 * (10 + u * (-15 + 6 * u))
+
+
 class Controller:
     def __init__(self, joint_limits, control_frequency=60):
         self.control_frequency = control_frequency
@@ -17,7 +21,7 @@ class Controller:
         trajectory = []
 
         for i in range(num_steps):
-            alpha = (i + 1) / num_steps
+            alpha = quintic_progress((i + 1) / num_steps)
 
             action = initial + alpha * (target - initial)
 

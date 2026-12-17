@@ -2,7 +2,10 @@ import sys
 from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
-from config import HOME_JOINTS
+if __package__:
+    from .config import BOX_CENTER, HOME_JOINTS
+else:
+    from config import BOX_CENTER, HOME_JOINTS
 
 # project path
 PROJECT_ROOT= Path(__file__).resolve().parent.parent
@@ -13,7 +16,8 @@ SIM_ROOT= PROJECT_ROOT / 'so101-tabletop-isaac'
 # the make_env
 sys.path.insert(0, str(SIM_ROOT))
 
-from env import make_env, CUBES, ROBOT_PATH
+import env
+from env import BOX_INNER_HALF, CUBES, IN_BOX_MAX_HEIGHT, ROBOT_PATH
 
 
 
@@ -22,9 +26,11 @@ from env import make_env, CUBES, ROBOT_PATH
 # of the original simulation
 
 class Simulator:
-    def __init__(self, capture_images=True):
+    def __init__(self, capture_images=True, *, box_center=BOX_CENTER):
         # create one environment 'shell'
-        environments = make_env(
+        self.box_center = tuple(box_center)
+        env.BOX_CENTER = self.box_center
+        environments = env.make_env(
             n_envs=1,
             use_async_envs=False
         )
@@ -80,12 +86,22 @@ class Simulator:
     def initialize_environment(
             self,
             simulator_seed=42,
-            randomizer_seed=42
+            randomizer_seed=42,
+            *,
+            cube_positions=None
     ):
         # reset environment
         observation, info = self.reset(seed=simulator_seed)
-        # randomize cube position
-        self.randomize_cube_poses(seed=randomizer_seed)
+        if cube_positions is None:
+            self.randomize_cube_poses(seed=randomizer_seed)
+        else:
+            indices = list(cube_positions)
+            self.set_active_cubes(indices)
+            self.set_cube_poses(
+                np.asarray(list(cube_positions.values())),
+                np.tile([1., 0., 0., 0.], (len(indices), 1)),
+                cube_indices=indices
+            )
         # settle observation
         observation = self.settle(observation)
 
@@ -163,6 +179,14 @@ class Simulator:
 
     # Cube methods
 
+    def cube_is_in_box(self, cube_index):
+        positions, _ = self.get_cube_poses()
+        cube = positions[cube_index]
+        return bool(
+            np.all(np.abs(cube[:2] - self.box_center) < BOX_INNER_HALF)
+            and 0 <= cube[2] < IN_BOX_MAX_HEIGHT
+        )
+
     def get_cube_poses(self):
             from isaacsim.core.experimental.prims import RigidPrim
             cubes = RigidPrim(self.cube_paths)
@@ -189,27 +213,33 @@ class Simulator:
             indices=[cube_index]
         )
 
-    def set_cube_poses(self, positions, orientations=None):
+    def set_cube_poses(self, positions, orientations=None, *, cube_indices=None):
         from isaacsim.core.experimental.prims import RigidPrim
 
         cubes = RigidPrim(self.cube_paths)
 
         cubes.set_world_poses(
             positions=positions,
-            orientations=orientations
+            orientations=orientations,
+            indices=cube_indices
         )
 
         cubes.set_velocities(
-            linear_velocities=np.zeros((len(self.cube_paths), 3)),
-            angular_velocities=np.zeros((len(self.cube_paths), 3))
+            linear_velocities=np.zeros((len(positions), 3)),
+            angular_velocities=np.zeros((len(positions), 3)),
+            indices=cube_indices
         )
 
     def randomize_cube_poses(self, seed):
-        from randomizer import sample_cube_positions
+        if __package__:
+            from .randomizer import sample_cube_positions
+        else:
+            from randomizer import sample_cube_positions
 
         positions = sample_cube_positions(
-        seed=seed,
-        num_cubes=len(self.cube_paths)
+            seed=seed,
+            num_cubes=len(self.cube_paths),
+            box_center=self.box_center,
         )
 
         orientations = np.tile(
