@@ -8,6 +8,10 @@ from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if not __package__:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from data_collector.config import HOME_EXCLUSION_CENTER, HOME_EXCLUSION_RADIUS
 from data_collector.randomizer import CUBE_RADIUS
 from data_collector.tasks.pick_and_place.config import CUBE_NAMES
@@ -119,7 +123,7 @@ def main():
     for mode, help_text in (("view", "Open Isaac Sim without writing the scene"),
                             ("save", "Write the layout to a scene JSON file")):
         command = modes.add_parser(mode, help=help_text)
-        command.add_argument("--scene", type=Path, default=Path(__file__).with_name("my_scene.json"))
+        command.add_argument("--scene", type=Path, default=PROJECT_ROOT / "my_scene.json")
         command.add_argument("--tray", nargs=2, metavar=("X", "Y"), type=float,
                              help="Tray center in tabletop coordinates (meters)")
         command.add_argument("--cube", nargs=2, metavar=("X", "Y"), type=float,

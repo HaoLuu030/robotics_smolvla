@@ -79,7 +79,7 @@ def main(argv=None):
         project = Path(__file__).resolve().parent.parent
         local_python = project / ".venv/lerobot/bin/python"
         python = args.lerobot_python or (local_python if local_python.is_file() else Path(sys.executable))
-        converter = [str(python.absolute()), str(project / "convert_to_lerobot.py")]
+        converter = [str(python.absolute()), str(project / "lerobot_tools" / "convert_to_lerobot.py")]
         offline_env = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_DATASETS_OFFLINE": "1"}
         try:
             subprocess.run([*converter, "--check"], env=offline_env, check=True)

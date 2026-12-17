@@ -74,9 +74,9 @@ Run the following commands from the project root with the Isaac Sim Conda enviro
 
 | Command | What it does |
 |---|---|
-| `python view_spawn_bounds.py view` | Opens the saved layout in Isaac Sim and stays open until you close the window. |
-| `python view_spawn_bounds.py view --tray 0.32 0.15` | Previews a different tray position for this session. |
-| `python view_spawn_bounds.py save --tray 0.32 0.15` | Saves the tray position to `my_scene.json` and preserves the cube settings and seed. |
+| `python scripts/view_spawn_bounds.py view` | Opens the saved layout in Isaac Sim and stays open until you close the window. |
+| `python scripts/view_spawn_bounds.py view --tray 0.32 0.15` | Previews a different tray position for this session. |
+| `python scripts/view_spawn_bounds.py save --tray 0.32 0.15` | Saves the tray position to `my_scene.json` and preserves the cube settings and seed. |
 
 Use `--scene PATH` with either command to select another scene file. Use `--cube X Y` to place just the scene's target cube at a fixed position. In the viewport, the blue rectangle shows the shared spawn area for every cube.
 
@@ -85,7 +85,7 @@ Use `--scene PATH` with either command to select another scene file. Use `--cube
 The home-clearance ring is hidden by default. Add this switch to show it in purple:
 
 ```bash
-python view_spawn_bounds.py view --show-home-clearance
+python scripts/view_spawn_bounds.py view --show-home-clearance
 ```
 
 The ring marks a reserved area near the arm's starting pose. Its radius includes the cube's footprint, so the line represents the limit for cube centers. The switch changes only the preview. The current sampler checks clearance around the tray and between cubes. The home-area check is commented out in [the randomizer](data_collector/randomizer.py).
@@ -95,8 +95,8 @@ The ring marks a reserved area near the arm's starting pose. Its radius includes
 Pass `--x-range MIN MAX` or `--y-range MIN MAX` to change the limits in meters. Each option can be set on its own.
 
 ```bash
-python view_spawn_bounds.py view --x-range 0.18 0.28 --y-range -0.12 0.12
-python view_spawn_bounds.py save --x-range 0.18 0.28 --y-range -0.12 0.12
+python scripts/view_spawn_bounds.py view --x-range 0.18 0.28 --y-range -0.12 0.12
+python scripts/view_spawn_bounds.py save --x-range 0.18 0.28 --y-range -0.12 0.12
 ```
 
 `save` stores these values under `spawn_bounds` in the scene JSON. Preview and collection use the same bounds and clearance checks. Existing fixed cubes must fit within the edited area. Older scene files still load, and saving them removes the legacy target-only limit.
@@ -169,7 +169,7 @@ Change `images/front` to `images/wrist` for the wrist camera.
 After reviewing your recordings, keep the desired episode folders in the old batch. Collect the new episodes into a separate batch, then pass the old batch first and the new batch second:
 
 ```bash
-python append_episodes.py data/OLD_BATCH data/NEW_BATCH
+python scripts/append_episodes.py data/OLD_BATCH data/NEW_BATCH
 ```
 
 Replace the placeholders with your actual batch folder names. The command copies successful recordings, assigns new episode folder numbers, and skips copies it has already appended. The source batch stays intact. Batch folder names reflect their original collection counts.
@@ -187,7 +187,7 @@ After appending, export the combined raw batch to a new directory. The converter
 
 ```bash
 batch=data/OLD_BATCH
-.venv/lerobot/bin/python convert_to_lerobot.py \
+.venv/lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
     --output "$batch/lerobot_combined" \
     "$batch"/episodes/episode_*
 ```
@@ -205,7 +205,7 @@ With the converter environment set up, install the training extra:
 Run a one-step smoke test from the project root on a machine with CUDA available. Replace the batch path with your own export:
 
 ```bash
-.venv/lerobot/bin/python train_smolvla.py data/14_12_2026_20ep \
+.venv/lerobot/bin/python lerobot_tools/train_smolvla.py data/14_12_2026_20ep \
     --output-dir outputs/train/so101-smoke --steps 1 --batch-size 1
 ```
 
@@ -223,7 +223,7 @@ To publish a formatted batch as a **new private dataset**, sign in with a write 
     data/14_12_2026_50ep/lerobot . --repo-type dataset --private
 ```
 
-Appending to an existing LeRobot dataset requires merging the episode indices, files, and metadata. A direct folder upload to an existing dataset can overwrite files because each local export starts at episode index zero. The current `upload_dataset.py` targets the earlier dataset layout and has no batch-append command.
+Appending to an existing LeRobot dataset requires merging the episode indices, files, and metadata. A direct folder upload to an existing dataset can overwrite files because each local export starts at episode index zero. The current [upload script](lerobot_tools/upload_dataset.py) targets the earlier dataset layout and has no batch-append command.
 
 ## Project Structure
 
@@ -237,11 +237,15 @@ robotics_smolvla/
 │   ├── recorder.py        # Raw episode recording
 │   └── tasks/
 │       └── pick_and_place/ # Task state machine and scene configuration
-├── view_spawn_bounds.py    # Preview and save scene layouts
-├── my_scene.json          # Local pick-and-place scene
-├── append_episodes.py     # Append successful raw recordings to a batch
-├── convert_to_lerobot.py   # Export a raw batch to LeRobot
-├── train_smolvla.py        # Local SmolVLA fine-tuning
+├── scripts/
+│   ├── view_spawn_bounds.py  # Preview and save scene layouts
+│   └── append_episodes.py     # Append successful raw recordings to a batch
+├── lerobot_tools/
+│   ├── convert_to_lerobot.py  # Export a raw batch to LeRobot
+│   ├── validate_lerobot.py    # Inspect a local LeRobot dataset
+│   ├── upload_dataset.py      # Upload a legacy dataset to the Hub
+│   └── train_smolvla.py       # Fine-tune SmolVLA locally
+├── my_scene.json              # Local pick-and-place scene
 ├── so101-tabletop-isaac/    # Git submodule
 ├── environment.yml
 ├── requirements.txt

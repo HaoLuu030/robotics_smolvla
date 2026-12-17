@@ -7,9 +7,13 @@ from hashlib import sha256
 import os
 from pathlib import Path
 from shutil import copytree
+import sys
 from tempfile import TemporaryDirectory
 
-from convert_to_lerobot import CAMERAS, load_recordings
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from lerobot_tools.convert_to_lerobot import CAMERAS, load_recordings
 
 
 def episode_root(path):
