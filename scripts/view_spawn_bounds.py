@@ -65,7 +65,7 @@ def mark_bounds(stage, scene):
         bar.CreateDisplayColorAttr([Gf.Vec3f(0.02, 0.75, 1.0)])
 
 
-def view_scene(scene, positions, *, show_home_clearance=False):
+def view_scene(scene, positions, *, show_home_clearance=False, draw_overlay=None, overlay_labels=()):
     tray = scene.tray_center
     os.environ.setdefault("OMNI_KIT_ACCEPT_EULA", "YES")
     from isaacsim import SimulationApp
@@ -82,20 +82,29 @@ def view_scene(scene, positions, *, show_home_clearance=False):
         # Reuse the GUI app when the tabletop environment asks for its app.
         env._APP = app
         simulator = Simulator(capture_images=False, box_center=tray)
-        simulator.initialize_environment(cube_positions=positions)
+        if positions is None:
+            simulator.reset(seed=scene.seed)
+            simulator.set_active_cubes([])
+        else:
+            simulator.initialize_environment(cube_positions=positions)
         stage = get_current_stage()
         mark_bounds(stage, scene)
         if show_home_clearance:
             mark_home_clearance(stage)
+        if draw_overlay is not None:
+            draw_overlay(stage)
         set_camera_view(eye=[0.53, -0.35, 0.70], target=[0.20, 0.0, 0.0])
 
-        legend = ui.Window("Cube Spawn Limits", width=340, height=155 if show_home_clearance else 135)
+        height = 135 + 20 * (show_home_clearance + len(overlay_labels))
+        legend = ui.Window("Cube Spawn Limits", width=340, height=height)
         with legend.frame:
             with ui.VStack(spacing=5):
                 ui.Label(f"Blue rectangle: X {scene.x_range[0]:.3f} to {scene.x_range[1]:.3f} m")
                 ui.Label(f"Blue rectangle: Y {scene.y_range[0]:.3f} to {scene.y_range[1]:.3f} m")
                 if show_home_clearance:
                     ui.Label("Purple ring: robot home clearance for cube centers")
+                for label in overlay_labels:
+                    ui.Label(label)
                 ui.Label(f"Tray center: X {tray[0]:.3f} m, Y {tray[1]:.3f} m")
         print(f"Spawn bounds ready. Tray center: {tray} m", flush=True)
         while app.is_running():

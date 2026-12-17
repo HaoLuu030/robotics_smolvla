@@ -132,6 +132,25 @@ Randomized scenes use **normal sampling** by default. Each axis is centered at t
 
 For a quick comparison of uniform, normal, beta, stratified, and mixture sampling, see [spawn_sampling.txt](spawn_sampling.txt).
 
+### Preview and save an evaluation grid
+
+Open the grid in Isaac Sim before saving it:
+
+```bash
+python scripts/grid_spawner.py view
+```
+
+The default grid has **5 rows along Y and 5 columns along X**. The preview shows the cell boundaries and stays open until you close Isaac Sim.
+
+Use the same grid options in both commands to save the layout you previewed:
+
+```bash
+python scripts/grid_spawner.py view --rows 4 --columns 6
+python scripts/grid_spawner.py save --rows 4 --columns 6 --output grid_spawns.json
+```
+
+Both commands read `my_scene.json` by default and accept `--scene PATH` for another scene. Only `save` writes the JSON. The file contains grid edges, the tray position, and the target color. Every cell has one-based row and column IDs and its own `x_range` and `y_range` in meters. This includes cells that overlap the tray, so the rollout runner can generate positions and apply clearance checks at evaluation time.
+
 ## 2. Collect an episode
 
 Collect one successful pick-and-place episode using the saved scene:
@@ -239,6 +258,7 @@ robotics_smolvla/
 │       └── pick_and_place/ # Task state machine and scene configuration
 ├── scripts/
 │   ├── view_spawn_bounds.py  # Preview and save scene layouts
+│   ├── grid_spawner.py       # Preview and save evaluation grid bounds
 │   └── append_episodes.py     # Append successful raw recordings to a batch
 ├── lerobot_tools/
 │   ├── convert_to_lerobot.py  # Export a raw batch to LeRobot
