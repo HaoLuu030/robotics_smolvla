@@ -1,8 +1,7 @@
 import numpy as np
 
 
-def quintic_progress(u):
-    return u**3 * (10 + u * (-15 + 6 * u))
+from core.motion import generate_joint_trajectory, quintic_progress
 
 
 class Controller:
@@ -12,22 +11,7 @@ class Controller:
         self.joint_lower_limits, self.joint_upper_limits = joint_limits
 
     def generate_joint_trajectory(self, initial, target, duration):
-        # Specify trajectory duration in seconds instead of a fixed number
-        # of steps so that movement duration remains consistent when the
-        # control frequency changes.
-        # The controller's frequency must match the simulator's frequency.
-        num_steps = max(1, int(duration * self.control_frequency))
-
-        trajectory = []
-
-        for i in range(num_steps):
-            alpha = quintic_progress((i + 1) / num_steps)
-
-            action = initial + alpha * (target - initial)
-
-            trajectory.append(action)
-
-        return np.array(trajectory)
+        return generate_joint_trajectory(initial, target, duration, self.control_frequency)
 
     # give the joint rotation that robot joints
     # must rotate to get to the target

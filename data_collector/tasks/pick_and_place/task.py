@@ -1,9 +1,12 @@
 from enum import Enum, auto
 
 import numpy as np
+from scipy.optimize import brentq
 from scipy.spatial.transform import Rotation
 
-from ...config import (
+from core.config import (
+    CUBE_SIZE,
+    DEFAULT_TASK_NAME,
     DESIRED_AXIS,
     GRIPPER_CLOSED,
     GRIPPER_OPEN,
@@ -14,29 +17,31 @@ from ...config import (
     ORIENTATION_TOLERANCE,
     ORIENTATION_WEIGHT,
     POSITION_TOLERANCE,
+    TCP_SETTLE_STEPS,
+    TCP_VELOCITY_TOLERANCE,
 )
+from core.episode import initialize_scene
+from core.motion import move_to_joint_configuration, settle_tcp
+from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION
+from core.recorder import EpisodeRecorder
+from core.scene import CubeScene
 from ...controller import Controller, quintic_progress
-from ...randomizer import DEFAULT_SPAWN_DISTRIBUTION
-from ...recorder import EpisodeRecorder
 from .config import (
     APPROACH_HEIGHT,
-    CUBE_NAMES,
     GRASP_HEIGHT,
     LIFT_CLEARANCE_TARGET,
+    LIFT_RECOVERY_ATTEMPTS,
+    LIFT_RECOVERY_MAX_RETRACTION,
     LIFT_RETRACTION_FULL_RADIUS,
     LIFT_RETRACTION_START_RADIUS,
     MAX_LIFT_RETRACTION,
     MIN_CUBE_TABLE_CLEARANCE,
     RELEASE_CUBE_CLEARANCE,
-    TCP_SETTLE_STEPS,
-    TCP_VELOCITY_TOLERANCE,
+    RELEASE_GRIPPER_OPEN,
+    RETREAT_LIFT_HEIGHT,
     TRAY_RIM_CLEARANCE,
     TRAY_TRANSFER_MARGIN,
 )
-from .scene import CubeScene
-
-
-DEFAULT_TASK_NAME = "Pick up the selected cube and place it in the box."
 
 
 class TaskState(Enum):
@@ -53,6 +58,15 @@ class TaskState(Enum):
     RETURN_HOME = auto()
     DONE = auto()
     FAILED = auto()
+
+
+def lift_retraction(distance_to_base, maximum):
+    fraction = np.clip(
+        (distance_to_base - LIFT_RETRACTION_START_RADIUS)
+        / (LIFT_RETRACTION_FULL_RADIUS - LIFT_RETRACTION_START_RADIUS),
+        0.0, 1.0,
+    )
+    return maximum * fraction
 
 
 class Collector:
@@ -84,112 +98,28 @@ class Collector:
     *,
     distribution=DEFAULT_SPAWN_DISTRIBUTION
 ):
-        if randomizer_seed is None:
-            randomizer_seed = self.scene.seed
-        cube_positions = self.scene.positions(randomizer_seed, distribution=distribution)
-
-        observation, info = self.sim.reset_without_cubes(seed=simulator_seed)
-
-        # Initialize controller BEFORE moving the robot
-        self.controller = Controller(
-            joint_limits=self.sim.get_joint_limits()
+        observation, info, metadata, failure_reason = initialize_scene(
+            self.sim, self.scene, task_name=self.task_name, simulator_seed=simulator_seed,
+            randomizer_seed=randomizer_seed, distribution=distribution,
         )
-
-        # Move robot to HOME before recording
-        observation, reached_home = self.move_to_joint_configuration(
-            observation,
-            self.home_joints,
-            duration=1.5
-        )
-
-        # Verify HOME position
-        joint_error = np.max(
-            np.abs(
-                self.home_joints - observation["agent_pos"][0]
-            )
-        )
-
-        print("Initial HOME joint error:", joint_error)
-
-        failure_reason = None
-        if not reached_home or joint_error >= 0.5:
-            failure_reason = "Could not reach the initial home pose before spawning cubes."
-        else:
-            for index, position in cube_positions.items():
-                hit = self.sim.robot_overlap_at_spawn(position)
-                if hit is not None:
-                    x, y = position[:2]
-                    failure_reason = (
-                        f"Cannot spawn the {CUBE_NAMES[index]} cube at ({x:.3f}, {y:.3f}) m: "
-                        f"it overlaps the robot at home ({hit})."
-                    )
-                    break
-
-        settled_positions = {}
-        if failure_reason is None:
-            self.sim.spawn_cubes(cube_positions)
-            observation = self.sim.settle(observation, hold_action=self.home_joints)
-            positions, _ = self.sim.get_cube_poses()
-            settled_positions = {
-                CUBE_NAMES[index]: positions[index].tolist() for index in self.scene.active_indices
-            }
-
+        self.controller = Controller(joint_limits=self.sim.get_joint_limits())
         self.ready_joints = observation["agent_pos"][0].copy()
-
-        # Capture images after reaching HOME
-        initial_images = self.sim.get_camera_images()
-        # Set initial FSM state
         self.state = TaskState.HOME
 
-        # Start recording
         self.recorder.start_episode(
             initial_observation=observation,
-            initial_images=initial_images,
-            metadata={
-                "task": self.task_name,
-                "simulator_seed": simulator_seed,
-                "randomizer_seed": randomizer_seed if self.scene.fixed_positions is None else None,
-                "spawn_distribution": distribution if self.scene.fixed_positions is None else None,
-                "active_cube_indices": list(self.scene.active_indices),
-                "target_cube_index": self.scene.target_index,
-                "target_cube": CUBE_NAMES[self.scene.target_index],
-                "requested_cube_positions_m": {
-                    CUBE_NAMES[i]: list(position) for i, position in cube_positions.items()
-                },
-                "initial_cube_positions_m": settled_positions,
-            }
+            initial_images=self.sim.get_camera_images(),
+            metadata=metadata,
         )
-
         if failure_reason is not None:
             self.transition_to(TaskState.FAILED, failure_reason=failure_reason)
-
         return observation, info
 
-    def move_to_joint_configuration(
-        self,
-        observation,
-        target_joints,
-        duration=1.0
-    ):
-
-        current_joints = observation["agent_pos"][0].copy()
-
-        trajectory = self.controller.generate_joint_trajectory(
-            current_joints,
-            target_joints,
-            duration
+    def move_to_joint_configuration(self, observation, target_joints, duration=1.0):
+        return move_to_joint_configuration(
+            self.sim, self.step_and_record, observation, target_joints, duration,
+            control_frequency=self.controller.control_frequency,
         )
-
-        for action in trajectory:
-
-            observation, reward, terminated, truncated, info = (
-                self.step_and_record(action)
-            )
-
-            if terminated[0] or truncated[0]:
-                return observation, False
-
-        return self.settle_tcp(observation, trajectory[-1])
 
     def transition_to(self, next_state, *, failure_reason=None):
         print(f"{self.state.name} -> {next_state.name}")
@@ -209,30 +139,7 @@ class Collector:
 
             cube_positions, _ = self.sim.get_cube_poses()
             self.approach_cube_start = cube_positions[self.scene.target_index].copy()
-            tcp_position, _ = self.sim.get_tcp_pose()
-            target_position = tcp_position.copy()
-            target_position[2] = max(
-                tcp_position[2], self.approach_cube_start[2] + APPROACH_HEIGHT
-            )
-
-            observation, success = self.move_to_tcp_position(
-                observation,
-                target_position,
-                gripper_target=GRIPPER_OPEN,
-                gripper_tolerance=2.0,
-                trajectory_duration=1.0,
-                gripper_duration=0.4,
-            )
-
-            if not success:
-                self.transition_to(TaskState.FAILED, failure_reason="Could not raise and orient the open gripper.")
-                return observation
-
-            # Continue the approach horizontally after the gripper has settled at height.
-            cube_positions, _ = self.sim.get_cube_poses()
-            cube_position = cube_positions[self.scene.target_index]
-            tcp_position, _ = self.sim.get_tcp_pose()
-            target_position = np.array([*cube_position[:2], tcp_position[2]])
+            target_position = self.approach_cube_start + np.array([0.0, 0.0, APPROACH_HEIGHT])
 
             observation, success = self.move_to_tcp_position(
                 observation,
@@ -240,6 +147,8 @@ class Collector:
                 gripper_target=GRIPPER_OPEN,
                 gripper_tolerance=2.0,
                 trajectory_duration=4.0,
+                gripper_duration=0.4,
+                approach_profile_duration=1.2,
                 handoff_phase="approach" if self.log_grasp_handoff else None,
             )
 
@@ -291,12 +200,7 @@ class Collector:
             clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
             inward = self.sim.robot_base_xy - tcp_position[:2]
             distance_to_base = np.linalg.norm(inward)
-            retraction_fraction = np.clip(
-                (distance_to_base - LIFT_RETRACTION_START_RADIUS)
-                / (LIFT_RETRACTION_FULL_RADIUS - LIFT_RETRACTION_START_RADIUS),
-                0.0, 1.0,
-            )
-            retraction = MAX_LIFT_RETRACTION * retraction_fraction
+            retraction = lift_retraction(distance_to_base, MAX_LIFT_RETRACTION)
             target_position = tcp_position.copy()
             if retraction > 0:
                 target_position[:2] += inward * (retraction / distance_to_base)
@@ -313,6 +217,35 @@ class Collector:
             clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
             print(f"Cube bottom clearance above table: {clearance:.4f} m")
 
+            # A tilted or shifted grasp can leave the cube below the intended
+            # clearance even when the original TCP waypoint was reached.
+            for attempt in range(LIFT_RECOVERY_ATTEMPTS):
+                if not success or clearance >= MIN_CUBE_TABLE_CLEARANCE:
+                    break
+                tcp_position, _ = self.sim.get_tcp_pose()
+                cube_positions, _ = self.sim.get_cube_poses()
+                cube_position = cube_positions[self.scene.target_index]
+                if clearance <= POSITION_TOLERANCE or np.linalg.norm(tcp_position - cube_position) > 1.5 * CUBE_SIZE:
+                    break
+
+                inward = self.sim.robot_base_xy - tcp_position[:2]
+                distance_to_base = np.linalg.norm(inward)
+                retraction = lift_retraction(distance_to_base, LIFT_RECOVERY_MAX_RETRACTION)
+                target_position = tcp_position.copy()
+                if retraction > 0:
+                    target_position[:2] += inward * (retraction / distance_to_base)
+                target_position[2] += LIFT_CLEARANCE_TARGET - clearance + POSITION_TOLERANCE
+                print(f"Lift recovery {attempt + 1}: clearance {clearance:.4f} m, "
+                      f"additional inward retraction {retraction:.4f} m")
+                observation, success = self.move_to_tcp_position(
+                    observation,
+                    target_position,
+                    gripper_target=GRIPPER_CLOSED,
+                    trajectory_duration=0.8,
+                )
+                clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
+                print(f"Cube bottom clearance after recovery: {clearance:.4f} m")
+
             if success and clearance >= MIN_CUBE_TABLE_CLEARANCE:
                 self.transition_to(TaskState.LIFT)
             else:
@@ -322,82 +255,65 @@ class Collector:
 
         elif self.state == TaskState.LIFT:
 
-            # Stop outside the tray, allowing for the cube footprint and TCP tracking error.
+            # Raise the cube while moving continuously toward the tray center.
             cube_positions, _ = self.sim.get_cube_poses()
             cube_xy = cube_positions[self.scene.target_index][:2]
             tray_xy = np.asarray(self.scene.tray_center)
-            outward = cube_xy - tray_xy
             safe_half_xy = (self.sim.tray_outer_half_xy + self.sim.cube_bounding_radius
                             + 2 * POSITION_TOLERANCE)
-            distance = np.max(np.abs(outward) / safe_half_xy)
-            if distance == 0:
+            distance = np.max(np.abs(cube_xy - tray_xy) / safe_half_xy)
+            if distance == 0.0:
                 self.transition_to(TaskState.FAILED, failure_reason="Cannot approach the tray from outside.")
                 return observation
 
             tcp_position, _ = self.sim.get_tcp_pose()
-            target_position = tcp_position.copy()
-            target_position[:2] += tray_xy + outward / distance - cube_xy
-            # Gain transfer clearance during the move to the outside waypoint.
+            clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
             required_clearance = self.sim.tray_rim_height - self.sim.table_height + TRAY_RIM_CLEARANCE
             transfer_clearance = required_clearance + TRAY_TRANSFER_MARGIN
-            clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
-            target_position[2] += max(0.0, transfer_clearance + POSITION_TOLERANCE - clearance)
+            release_clearance = self.sim.tray_floor_height - self.sim.table_height + RELEASE_CUBE_CLEARANCE
+            pre_tray_height = tcp_position[2] + max(
+                0.0, transfer_clearance + POSITION_TOLERANCE - clearance
+            )
+            # A lift retraction can leave the cube within the outside-waypoint margin.
+            # Move it back outside before starting the continuous crossing in that case.
+            if distance <= 1.0:
+                outside_position = tcp_position.copy()
+                outside_position[:2] += tray_xy + (cube_xy - tray_xy) / distance - cube_xy
+                outside_position[2] = pre_tray_height
+                observation, success = self.move_to_tcp_position(
+                    observation, outside_position, gripper_target=GRIPPER_CLOSED,
+                    trajectory_duration=1.5, adaptive_progress=True,
+                )
+                if not success:
+                    self.transition_to(TaskState.FAILED, failure_reason="Could not reach the pre-tray waypoint.")
+                    return observation
+                tcp_position, _ = self.sim.get_tcp_pose()
+                cube_positions, _ = self.sim.get_cube_poses()
+                cube_xy = cube_positions[self.scene.target_index][:2]
+                clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
+                distance = max(1.0, np.max(np.abs(cube_xy - tray_xy) / safe_half_xy))
+                pre_tray_height = tcp_position[2] + max(
+                    0.0, transfer_clearance + POSITION_TOLERANCE - clearance
+                )
+            target_position = tcp_position.copy()
+            target_position[:2] += tray_xy - cube_xy
+            target_position[2] -= max(0.0, clearance - release_clearance)
             observation, success = self.move_to_tcp_position(
                 observation,
                 target_position,
                 gripper_target=GRIPPER_CLOSED,
-                trajectory_duration=1.5,
+                trajectory_duration=4.0,
+                minimum_cube_clearance=required_clearance,
+                pre_tray_height=pre_tray_height,
+                pre_tray_fraction=1.0 - 1.0 / distance,
             )
-            if success:
-                self.transition_to(TaskState.PRE_TRAY)
-            else:
-                self.transition_to(TaskState.FAILED, failure_reason="Could not reach the pre-tray waypoint.")
-
-        elif self.state == TaskState.PRE_TRAY:
-
-            required_clearance = self.sim.tray_rim_height - self.sim.table_height + TRAY_RIM_CLEARANCE
-            clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
-            rim_clearance = clearance - (self.sim.tray_rim_height - self.sim.table_height)
-            print(f"Pre-crossing cube clearance above tray rim: {rim_clearance:.4f} m")
-            if clearance < required_clearance:
-                self.transition_to(TaskState.FAILED, failure_reason="Cube did not reach the required tray rim clearance.")
+            if not success:
+                self.transition_to(TaskState.FAILED, failure_reason="Diagonal transfer failed to reach its target or maintain tray rim clearance.")
                 return observation
-
-            self.transition_to(TaskState.TRANSFER)
-
-        elif self.state == TaskState.TRANSFER:
-
-            tray_xy = np.asarray(self.scene.tray_center)
-            required_clearance = self.sim.tray_rim_height - self.sim.table_height + TRAY_RIM_CLEARANCE
-            tcp_position, _ = self.sim.get_tcp_pose()
-            transfer_height = tcp_position[2]
-            # Recheck the actual cube center after each horizontal correction.
-            for _ in range(3):
-                cube_positions, _ = self.sim.get_cube_poses()
-                cube_xy = cube_positions[self.scene.target_index][:2]
-                alignment_error = np.linalg.norm(tray_xy - cube_xy)
-                print(f"Cube-to-tray XY error: {alignment_error * 1000:.2f} mm")
-                if alignment_error < POSITION_TOLERANCE:
-                    self.transition_to(TaskState.RELEASE)
-                    return observation
-
-                tcp_position, _ = self.sim.get_tcp_pose()
-                target_position = tcp_position.copy()
-                target_position[:2] += tray_xy - cube_xy
-                target_position[2] = max(transfer_height, tcp_position[2])
-                observation, success = self.move_to_tcp_position(
-                    observation,
-                    target_position,
-                    gripper_target=GRIPPER_CLOSED,
-                    trajectory_duration=2.5,
-                    minimum_cube_clearance=required_clearance,
-                )
-                if not success:
-                    self.transition_to(TaskState.FAILED, failure_reason="Horizontal transfer failed to reach its target or maintain tray rim clearance.")
-                    return observation
 
             cube_positions, _ = self.sim.get_cube_poses()
             alignment_error = np.linalg.norm(tray_xy - cube_positions[self.scene.target_index][:2])
+            print(f"Cube-to-tray XY error: {alignment_error * 1000:.2f} mm")
             if alignment_error < POSITION_TOLERANCE:
                 self.transition_to(TaskState.RELEASE)
             else:
@@ -405,29 +321,35 @@ class Collector:
 
         elif self.state == TaskState.RELEASE:
 
-            # Lower only after the actual cube center is above the tray center.
-            tcp_position, _ = self.sim.get_tcp_pose()
-            clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
-            release_clearance = self.sim.tray_floor_height - self.sim.table_height + RELEASE_CUBE_CLEARANCE
-            release_position = tcp_position.copy()
-            release_position[2] -= max(0.0, clearance - release_clearance)
-
-            observation, success = self.move_to_tcp_position(
-                observation,
-                release_position,
-                gripper_target=GRIPPER_CLOSED,
-                trajectory_duration=1.0
-            )
-
-            if success:
-                observation, success = self.open_gripper(observation)
+            observation, success = self.open_gripper(observation)
 
             if success:
                 self.transition_to(TaskState.RETURN_HOME)
             else:
-                self.transition_to(TaskState.FAILED, failure_reason="Could not lower and release the cube.")
+                self.transition_to(TaskState.FAILED, failure_reason="Could not release the cube.")
 
         elif self.state == TaskState.RETURN_HOME:
+
+            # Lift the open jaws clear of the rim before folding the arm home.
+            tcp_position, _ = self.sim.get_tcp_pose()
+            gripper_bottom = self.sim.get_gripper_bottom_height()
+            target_position = tcp_position.copy()
+            target_position[2] += max(
+                RETREAT_LIFT_HEIGHT,
+                self.sim.tray_rim_height + TRAY_RIM_CLEARANCE + POSITION_TOLERANCE - gripper_bottom,
+            )
+            observation, success = self.move_to_tcp_position(
+                observation,
+                target_position,
+                gripper_target=RELEASE_GRIPPER_OPEN,
+                gripper_tolerance=2.0,
+                trajectory_duration=0.8,
+            )
+            rim_clearance = self.sim.get_gripper_bottom_height() - self.sim.tray_rim_height
+            print(f"Open gripper clearance above tray rim before retreat: {rim_clearance:.4f} m")
+            if not success or rim_clearance < TRAY_RIM_CLEARANCE:
+                self.transition_to(TaskState.FAILED, failure_reason="Could not lift the open gripper clear of the tray before retreat.")
+                return observation
 
             observation, reached_home = self.move_to_joint_configuration(
                 observation,
@@ -476,21 +398,7 @@ class Collector:
         return observation, reward, terminated, truncated, info
 
     def settle_tcp(self, observation, action):
-        previous_tcp, _ = self.sim.get_tcp_pose()
-        stable_steps = 0
-        for _ in range(MAX_IK_ITERATIONS):
-            observation, _, terminated, truncated, _ = self.step_and_record(action)
-            if terminated[0] or truncated[0]:
-                return observation, False
-            tcp_position, _ = self.sim.get_tcp_pose()
-            speed = np.linalg.norm(tcp_position - previous_tcp) * self.recorder.fps
-            previous_tcp = tcp_position.copy()
-            stable_steps = stable_steps + 1 if speed <= TCP_VELOCITY_TOLERANCE else 0
-            if stable_steps >= TCP_SETTLE_STEPS:
-                print(f"TCP settled: {speed * 1000:.2f} mm/s")
-                return observation, True
-        print("TCP settling timeout:", speed * 1000, "mm/s")
-        return observation, False
+        return settle_tcp(self.sim, self.step_and_record, observation, action)
 
     def move_to_tcp_position(
     self,
@@ -501,11 +409,18 @@ class Collector:
     trajectory_duration,
     gripper_tolerance=None,
     gripper_duration=0.0,
+    approach_profile_duration=None,
     handoff_phase=None,
     minimum_cube_clearance=None,
+        adaptive_progress=False,
+        pre_tray_height=None,
+        pre_tray_fraction=None,
     ):
         trajectory_steps = max(1, int(np.ceil(trajectory_duration * self.recorder.fps)))
         gripper_steps = int(np.ceil(gripper_duration * self.recorder.fps))
+        approach_profile_steps = None if approach_profile_duration is None else max(
+            1, int(np.ceil(approach_profile_duration * self.recorder.fps))
+        )
         start_position, start_orientation = self.sim.get_tcp_pose()
         start_position = start_position.copy()
         target_position = target_position.copy()
@@ -517,17 +432,62 @@ class Collector:
         stable_steps = 0
         action = observation["agent_pos"][0].copy()
         lowest_clearance = float("inf")
-        transfer_step = 0
+        adaptive_step = 0.0
+        descent_step = 0.0
+        approach_step = 0.0
+        approach_previous_waypoint = start_position
+        previous_waypoint = start_position
+        crossing_started = pre_tray_height is None
+        transfer_xy_correction = np.zeros(2)
+        if minimum_cube_clearance is not None:
+            descent_steps = int(np.ceil(1.5 * self.recorder.fps))
+            tray_xy = np.asarray(self.scene.tray_center)
+            inside_half = self.sim.tray_inner_half - self.sim.cube_bounding_radius - POSITION_TOLERANCE
+            cube_positions, _ = self.sim.get_cube_poses()
+            initial_offset = np.max(np.abs(cube_positions[self.scene.target_index][:2] - tray_xy))
+            crossing_fraction = max(0.0, 1.0 - inside_half / max(initial_offset, inside_half))
+            clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
+            early_descent = max(0.0, clearance - minimum_cube_clearance - 2 * POSITION_TOLERANCE)
+            crossing_height = max(target_position[2], start_position[2] - early_descent)
+            if pre_tray_height is not None:
+                crossing_height = pre_tray_height
+                rim_half = self.sim.tray_outer_half_xy + self.sim.cube_bounding_radius
+                pre_tray_step = trajectory_steps * brentq(
+                    lambda u: quintic_progress(u) - pre_tray_fraction, 0.0, 1.0
+                )
 
         for i in range(MAX_IK_ITERATIONS + 1):
 
             if minimum_cube_clearance is not None:
                 clearance = self.sim.get_cube_table_clearance(self.scene.target_index)
-                lowest_clearance = min(lowest_clearance, clearance)
-                if clearance < minimum_cube_clearance:
-                    print(f"Horizontal transfer stopped: cube clearance above table {clearance:.4f} m, "
+                cube_positions, _ = self.sim.get_cube_poses()
+                cube_offset = np.max(np.abs(cube_positions[self.scene.target_index][:2] - tray_xy))
+                cube_inside = cube_offset <= inside_half
+                if not crossing_started:
+                    offset_xy = np.abs(cube_positions[self.scene.target_index][:2] - tray_xy)
+                    if np.all(offset_xy <= rim_half) and clearance < minimum_cube_clearance:
+                        print("Cube reached the tray rim before gaining clearance.")
+                        return observation, False
+                    if clearance >= minimum_cube_clearance and adaptive_step >= pre_tray_step:
+                        crossing_started = True
+                        # Update the grasp offset after the lift without jumping the waypoint.
+                        tcp_at_crossing, _ = self.sim.get_tcp_pose()
+                        transfer_xy_correction = (tcp_at_crossing[:2] + tray_xy
+                                                  - cube_positions[self.scene.target_index][:2]
+                                                  - target_position[:2])
+                        release_clearance = (self.sim.tray_floor_height - self.sim.table_height
+                                             + RELEASE_CUBE_CLEARANCE)
+                        target_position[2] = tcp_at_crossing[2] - max(0.0, clearance - release_clearance)
+                        self.transition_to(TaskState.PRE_TRAY)
+                        print(f"Pre-crossing cube clearance above tray rim: "
+                              f"{clearance - (self.sim.tray_rim_height - self.sim.table_height):.4f} m")
+                        self.transition_to(TaskState.TRANSFER)
+                if crossing_started and not cube_inside:
+                    lowest_clearance = min(lowest_clearance, clearance)
+                    if clearance < minimum_cube_clearance:
+                        print(f"Diagonal transfer stopped: cube clearance above table {clearance:.4f} m, "
                           f"required {minimum_cube_clearance:.4f} m.")
-                    return observation, False
+                        return observation, False
 
             # Get current TCP pose
             tcp_position, tcp_orientation = self.sim.get_tcp_pose()
@@ -540,26 +500,68 @@ class Collector:
 
             # Calculate errors
             trajectory_step = i + 1
-            if minimum_cube_clearance is not None:
-                # Avoid advancing the horizontal trajectory faster than the arm can follow.
-                previous_blend = quintic_progress(transfer_step / trajectory_steps)
-                previous_xy = start_position[:2] + previous_blend * (target_position[:2] - start_position[:2])
-                if (np.linalg.norm(previous_xy - tcp_position[:2]) < POSITION_TOLERANCE
-                        and clearance >= minimum_cube_clearance + POSITION_TOLERANCE):
-                    transfer_step = min(transfer_step + 1, trajectory_steps)
-                trajectory_step = transfer_step
+            if approach_profile_steps is not None:
+                tracking_error = np.linalg.norm(approach_previous_waypoint - tcp_position)
+                progress_rate = 1 / (1 + (tracking_error / POSITION_TOLERANCE) ** 2)
+                approach_step = min(approach_step + progress_rate, trajectory_steps)
+                trajectory_step = approach_step
+            if adaptive_progress or minimum_cube_clearance is not None:
+                # Slow progression smoothly as tracking error grows, avoiding hard stop/start commands.
+                previous_blend = quintic_progress(adaptive_step / trajectory_steps)
+                if pre_tray_height is not None:
+                    tracking_error = np.linalg.norm(previous_waypoint - tcp_position)
+                elif minimum_cube_clearance is not None:
+                    previous_xy = start_position[:2] + previous_blend * (target_position[:2] - start_position[:2])
+                    tracking_error = np.linalg.norm(previous_xy - tcp_position[:2])
+                else:
+                    previous_waypoint = start_position + previous_blend * (target_position - start_position)
+                    tracking_error = np.linalg.norm(previous_waypoint - tcp_position)
+                progress_rate = 1 / (1 + (tracking_error / POSITION_TOLERANCE) ** 2)
+                adaptive_step = min(adaptive_step + progress_rate, trajectory_steps)
+                if pre_tray_height is not None and not crossing_started and clearance < minimum_cube_clearance:
+                    adaptive_step = min(adaptive_step, pre_tray_step)
+                trajectory_step = adaptive_step
             blend = quintic_progress(min(trajectory_step / trajectory_steps, 1.0))
             waypoint = start_position + blend * (target_position - start_position)
+            if approach_profile_steps is not None:
+                # A single approach trajectory can gain clearance early while
+                # advancing laterally. If already high, defer lowering instead.
+                height_step = trajectory_step
+                if target_position[2] < start_position[2]:
+                    height_step -= trajectory_steps - approach_profile_steps
+                height_blend = quintic_progress(np.clip(height_step / approach_profile_steps, 0.0, 1.0))
+                waypoint[2] = start_position[2] + height_blend * (target_position[2] - start_position[2])
+                approach_previous_waypoint = waypoint.copy()
             if minimum_cube_clearance is not None:
-                # Maintain clearance using the measured cube, never lowering the
-                # transfer height while moving horizontally toward the tray.
-                clearance_deficit = minimum_cube_clearance + TRAY_TRANSFER_MARGIN - clearance
-                if clearance_deficit > 0:
-                    target_position[2] = max(target_position[2], tcp_position[2] + clearance_deficit)
-                waypoint[2] = target_position[2]
-                if clearance < minimum_cube_clearance + POSITION_TOLERANCE:
-                    waypoint[:2] = tcp_position[:2]
-            desired_axis = Rotation.from_rotvec(blend * axis_rotation_vector).apply(start_axis)
+                if pre_tray_height is not None:
+                    height_blend = (quintic_progress(min(blend / pre_tray_fraction, 1.0))
+                                    if pre_tray_fraction > 0 else 1.0)
+                    if not crossing_started:
+                        horizontal_blend = min(blend, pre_tray_fraction)
+                        waypoint[:2] = start_position[:2] + horizontal_blend * (target_position[:2] - start_position[:2])
+                    else:
+                        correction_blend = quintic_progress(np.clip(
+                            (blend - pre_tray_fraction) / (1.0 - pre_tray_fraction), 0.0, 1.0
+                        ))
+                        waypoint[:2] += correction_blend * transfer_xy_correction
+                    waypoint[2] = start_position[2] + height_blend * (crossing_height - start_position[2])
+                else:
+                    early_blend = quintic_progress(min(blend / max(crossing_fraction, 1e-6), 1.0))
+                    waypoint[2] = start_position[2] + early_blend * (crossing_height - start_position[2])
+                # Blend into a separately timed descent while the horizontal path
+                # continues, once the complete cube footprint is inside.
+                if crossing_started and cube_inside:
+                    descent_step = min(descent_step + 1, descent_steps)
+                late_blend = quintic_progress(descent_step / descent_steps) if cube_inside else 0.0
+                waypoint[2] += late_blend * (target_position[2] - crossing_height)
+                if crossing_started and not cube_inside and clearance < minimum_cube_clearance + POSITION_TOLERANCE:
+                    waypoint[2] = max(waypoint[2], tcp_position[2] + minimum_cube_clearance
+                                      + POSITION_TOLERANCE - clearance)
+            previous_waypoint = waypoint.copy()
+            orientation_blend = blend if approach_profile_steps is None else quintic_progress(
+                min(trajectory_step / approach_profile_steps, 1.0)
+            )
+            desired_axis = Rotation.from_rotvec(orientation_blend * axis_rotation_vector).apply(start_axis)
             position_error = waypoint - tcp_position
 
             orientation_error = (
@@ -589,8 +591,9 @@ class Collector:
             within_tolerance = (
                 i >= trajectory_steps
                 and trajectory_step >= trajectory_steps
+                and (minimum_cube_clearance is None or descent_step >= descent_steps)
                 and distance < POSITION_TOLERANCE
-                and np.linalg.norm(target_position - tcp_position) < POSITION_TOLERANCE
+                and np.linalg.norm(target_position + np.r_[transfer_xy_correction, 0.0] - tcp_position) < POSITION_TOLERANCE
                 and alignment_angle < ORIENTATION_TOLERANCE
                 and gripper_ready
             )
@@ -613,9 +616,9 @@ class Collector:
             previous_tcp = tcp_position.copy()
             if reached_target:
                 print(f"TCP settled: {speed * 1000:.2f} mm/s")
-                if minimum_cube_clearance is not None:
+                if minimum_cube_clearance is not None and np.isfinite(lowest_clearance):
                     rim_clearance = lowest_clearance - (self.sim.tray_rim_height - self.sim.table_height)
-                    print(f"Minimum clearance above tray rim during transfer: {rim_clearance:.4f} m")
+                    print(f"Minimum clearance above rim before cube was fully inside the tray: {rim_clearance:.4f} m")
                 return observation, True
 
             if i == MAX_IK_ITERATIONS:
@@ -688,7 +691,7 @@ class Collector:
     def open_gripper(self, observation):
         return self.move_gripper(
             observation,
-            GRIPPER_OPEN,
+            RELEASE_GRIPPER_OPEN,
             num_steps=10
         )
 

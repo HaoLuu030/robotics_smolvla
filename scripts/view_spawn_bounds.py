@@ -12,10 +12,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if not __package__:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from data_collector.config import HOME_EXCLUSION_CENTER, HOME_EXCLUSION_RADIUS
-from data_collector.randomizer import CUBE_RADIUS
-from data_collector.tasks.pick_and_place.config import CUBE_NAMES
-from data_collector.tasks.pick_and_place.scene import CubeScene
+from core.config import CUBE_NAMES, HOME_EXCLUSION_CENTER, HOME_EXCLUSION_RADIUS
+from core.randomizer import CUBE_RADIUS
+from core.scene import CubeScene
 
 
 def mark_home_clearance(stage):
@@ -76,7 +75,7 @@ def view_scene(scene, positions, *, show_home_clearance=False, draw_overlay=None
         from isaacsim.core.experimental.utils.stage import get_current_stage
         from isaacsim.core.utils.viewports import set_camera_view
 
-        from data_collector.simulator import Simulator
+        from core.simulator import Simulator
         import env
 
         # Reuse the GUI app when the tabletop environment asks for its app.

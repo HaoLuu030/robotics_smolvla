@@ -1,5 +1,10 @@
 import numpy as np
 
+TARGET_CUBE_INDEX = 0
+CUBE_NAMES = ("red", "green", "blue", "yellow")
+ACTIVE_CUBE_INDICES = tuple(range(len(CUBE_NAMES)))
+DEFAULT_TASK_NAME = "Pick up the selected cube and place it in the box."
+
 HOME_JOINTS = np.array([
     1.10,    # Shoulder pan
     -98.0,   # Shoulder lift
@@ -36,8 +41,10 @@ ORIENTATION_TOLERANCE = 10
 
 IK_DAMPING = 0.02
 ORIENTATION_WEIGHT = 0.1
-MAX_JOINT_STEP = 0.5
+MAX_JOINT_STEP = 0.75
 MAX_IK_ITERATIONS = 300
+TCP_VELOCITY_TOLERANCE = 0.01  # m/s
+TCP_SETTLE_STEPS = 3
 
 # Increase the arm's position-drive damping to reduce oscillation near waypoints.
-ARM_JOINT_DAMPING_SCALE = 15.0
+ARM_JOINT_DAMPING_SCALE = 12.0

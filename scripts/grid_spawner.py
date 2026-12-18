@@ -10,8 +10,8 @@ import numpy as np
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from data_collector.tasks.pick_and_place.config import CUBE_NAMES
-from data_collector.tasks.pick_and_place.scene import CubeScene
+from core.config import CUBE_NAMES
+from core.scene import CubeScene
 from scripts.view_spawn_bounds import PROJECT_ROOT, save_scene, view_scene
 
 

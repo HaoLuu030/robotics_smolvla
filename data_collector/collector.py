@@ -11,10 +11,10 @@ from tempfile import mkdtemp
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from data_collector.config import GRIPPER_CLOSED
-from data_collector.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
-from data_collector.tasks.pick_and_place.scene import CubeScene
-from data_collector.tasks.pick_and_place.task import Collector, DEFAULT_TASK_NAME, TaskState
+from core.config import DEFAULT_TASK_NAME, GRIPPER_CLOSED
+from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
+from core.scene import CubeScene
+from data_collector.tasks.pick_and_place.task import Collector, TaskState
 
 
 def finish_collection(staging, successful_count):
@@ -43,6 +43,8 @@ def main(argv=None):
         help="Collection task. Defaults to pick-and-place."
     )
     parser.add_argument("--scene", type=Path, help="JSON cube scene. Defaults to four randomized cubes.")
+    parser.add_argument("--target-position", nargs=2, type=float, metavar=("X", "Y"),
+                        help="Fixed target cube spawn coordinates in meters; other cubes use the scene settings.")
     parser.add_argument(
         "--distribution", choices=SPAWN_DISTRIBUTIONS, default=DEFAULT_SPAWN_DISTRIBUTION,
         help="Cube spawn distribution for randomized scenes (default: %(default)s).",
@@ -79,6 +81,8 @@ def main(argv=None):
         parser.error("--max-attempts must be at least --episodes.")
     try:
         scene = CubeScene.from_file(args.scene) if args.scene else CubeScene()
+        if args.target_position is not None:
+            scene = scene.with_target_position(*args.target_position)
     except (OSError, ValueError) as error:
         parser.error(f"Invalid scene: {error}")
 
@@ -93,7 +97,7 @@ def main(argv=None):
         except (OSError, subprocess.CalledProcessError):
             parser.error("LeRobot conversion is unavailable. Set --lerobot-python or omit --convert.")
 
-    from data_collector.simulator import Simulator
+    from core.simulator import Simulator
 
     data_root = Path("data")
     data_root.mkdir(exist_ok=True)

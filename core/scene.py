@@ -1,13 +1,13 @@
 """Load cube placements for the pick-and-place task."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 
 import numpy as np
 
-from ...config import BOX_CENTER, CUBE_SIZE, CUBE_X_RANGE, CUBE_Y_RANGE
-from ...randomizer import DEFAULT_SPAWN_DISTRIBUTION, has_cube_clearance, sample_cube_positions
+from .config import BOX_CENTER, CUBE_SIZE, CUBE_X_RANGE, CUBE_Y_RANGE
+from .randomizer import DEFAULT_SPAWN_DISTRIBUTION, has_cube_clearance, sample_cube_positions
 from .config import ACTIVE_CUBE_INDICES, CUBE_NAMES, TARGET_CUBE_INDEX
 
 
@@ -28,10 +28,37 @@ class CubeScene:
     tray_center: tuple[float, float] = BOX_CENTER
     x_range: tuple[float, float] = CUBE_X_RANGE
     y_range: tuple[float, float] = CUBE_Y_RANGE
+    target_position: tuple[float, float, float] | None = None
+
+    def with_target_position(self, x, y):
+        if not self.x_range[0] <= x <= self.x_range[1] or not self.y_range[0] <= y <= self.y_range[1]:
+            raise ValueError("Target cube position is outside the spawn bounds.")
+        position = (x, y, CUBE_SIZE / 2)
+        others = []
+        if self.fixed_positions is not None:
+            others = [p for i, p in zip(self.active_indices, self.fixed_positions, strict=True)
+                      if i != self.target_index]
+        if not has_cube_clearance(np.asarray(position[:2]), others, box_center=self.tray_center):
+            raise ValueError("Target cube overlaps another cube or a reserved clearance area.")
+        if self.fixed_positions is not None:
+            positions = tuple(position if i == self.target_index else p
+                              for i, p in zip(self.active_indices, self.fixed_positions, strict=True))
+            return replace(self, fixed_positions=positions)
+        return replace(self, target_position=position)
 
     def positions(self, seed, *, distribution=DEFAULT_SPAWN_DISTRIBUTION):
         positions = self.fixed_positions
         if positions is None:
+            if self.target_position is not None:
+                indices = tuple(i for i in self.active_indices if i != self.target_index)
+                sampled = sample_cube_positions(
+                    seed, num_cubes=len(indices), box_center=self.tray_center,
+                    x_range=self.x_range, y_range=self.y_range, distribution=distribution,
+                    reserved_positions=(self.target_position,),
+                )
+                result = dict(zip(indices, sampled, strict=True))
+                result[self.target_index] = self.target_position
+                return {i: result[i] for i in self.active_indices}
             positions = sample_cube_positions(
                 seed,
                 num_cubes=len(self.active_indices),

@@ -33,6 +33,7 @@ class Simulator:
     table_height = TABLE_TOP[0][2] + TABLE_TOP[1][2]
     tray_rim_height = max(center[2] + half[2] for center, half in BOX_PARTS)
     tray_floor_height = BOX_PARTS[0][0][2] + BOX_PARTS[0][1][2]
+    tray_inner_half = BOX_INNER_HALF
     tray_outer_half_xy = np.max([
         np.abs(center[:2]) + half[:2] for center, half in BOX_PARTS
     ], axis=0)
@@ -169,6 +170,20 @@ class Simulator:
         # print(positions[0].numpy())
         # return only one item because there is only one gripper
         return positions[0].numpy(), orientations[0].numpy()
+
+    def get_gripper_bottom_height(self):
+        from pxr import Usd, UsdGeom
+        from isaacsim.core.experimental.utils.stage import get_current_stage
+
+        stage = get_current_stage()
+        bounds = UsdGeom.BBoxCache(
+            Usd.TimeCode.Default(),
+            [UsdGeom.Tokens.default_, UsdGeom.Tokens.render, UsdGeom.Tokens.proxy],
+        )
+        return min(
+            bounds.ComputeWorldBound(stage.GetPrimAtPath(path)).ComputeAlignedBox().GetMin()[2]
+            for path in (self.gripper_path, f"{ROBOT_PATH}/moving_jaw_so101_v1")
+        )
     
     def get_tcp_pose(self):
         # the tcp was calculated in reference to

@@ -6,7 +6,7 @@ if not __package__:
 
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from data_collector.config import (
+from core.config import (
     CUBE_X_RANGE,
     CUBE_Y_RANGE,
     CUBE_SIZE,
@@ -39,7 +39,8 @@ def has_cube_clearance(xy, placed_positions, *, box_center=BOX_CENTER):
 
 
 def sample_cube_positions(seed, num_cubes=4, *, box_center=BOX_CENTER, x_range=CUBE_X_RANGE,
-                          y_range=CUBE_Y_RANGE, distribution=DEFAULT_SPAWN_DISTRIBUTION):
+                          y_range=CUBE_Y_RANGE, distribution=DEFAULT_SPAWN_DISTRIBUTION,
+                          reserved_positions=()):
     if distribution not in SPAWN_DISTRIBUTIONS:
         raise ValueError(f"Unknown spawn distribution: {distribution!r}")
 
@@ -60,7 +61,7 @@ def sample_cube_positions(seed, num_cubes=4, *, box_center=BOX_CENTER, x_range=C
                         continue
                 else:
                     xy = rng.uniform(lower, upper)
-                if has_cube_clearance(xy, positions, box_center=box_center):
+                if has_cube_clearance(xy, [*reserved_positions, *positions], box_center=box_center):
                     positions.append([xy[0], xy[1], CUBE_SIZE / 2])
                     break
             else:
