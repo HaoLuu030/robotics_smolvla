@@ -3,9 +3,9 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 if __package__:
-    from .config import BOX_CENTER, HOME_JOINTS
+    from .config import ARM_JOINT_DAMPING_SCALE, BOX_CENTER, HOME_JOINTS
 else:
-    from config import BOX_CENTER, HOME_JOINTS
+    from config import ARM_JOINT_DAMPING_SCALE, BOX_CENTER, HOME_JOINTS
 
 # project path
 PROJECT_ROOT= Path(__file__).resolve().parent.parent
@@ -17,7 +17,10 @@ SIM_ROOT= PROJECT_ROOT / 'so101-tabletop-isaac'
 sys.path.insert(0, str(SIM_ROOT))
 
 import env
-from env import BOX_INNER_HALF, CUBES, IN_BOX_MAX_HEIGHT, ROBOT_PATH
+from env import (
+    BOX_INNER_HALF, BOX_PARTS, CUBES, CUBE_SIZE, IN_BOX_MAX_HEIGHT,
+    ROBOT_PATH, ROBOT_POSITION, TABLE_TOP,
+)
 
 
 
@@ -26,6 +29,15 @@ from env import BOX_INNER_HALF, CUBES, IN_BOX_MAX_HEIGHT, ROBOT_PATH
 # of the original simulation
 
 class Simulator:
+    robot_base_xy = np.asarray(ROBOT_POSITION[:2])
+    table_height = TABLE_TOP[0][2] + TABLE_TOP[1][2]
+    tray_rim_height = max(center[2] + half[2] for center, half in BOX_PARTS)
+    tray_floor_height = BOX_PARTS[0][0][2] + BOX_PARTS[0][1][2]
+    tray_outer_half_xy = np.max([
+        np.abs(center[:2]) + half[:2] for center, half in BOX_PARTS
+    ], axis=0)
+    cube_bounding_radius = np.sqrt(3) * CUBE_SIZE / 2
+
     def __init__(self, capture_images=True, *, box_center=BOX_CENTER):
         # create one environment 'shell'
         self.box_center = tuple(box_center)
@@ -45,6 +57,13 @@ class Simulator:
         self.tcp_offset = np.array([0, 0.015, 0.02])
         # define capture_images attribute
         self.capture_images = capture_images
+        world = self.env.envs[0]._ensure_world()
+        arm_dofs = world.dofs[:5]
+        _, dampings = world.arm.get_dof_gains(dof_indices=arm_dofs)
+        world.arm.set_dof_gains(
+            dampings=dampings.numpy() * ARM_JOINT_DAMPING_SCALE,
+            dof_indices=arm_dofs,
+        )
 
     
     def reset(self, seed=None):
@@ -54,6 +73,41 @@ class Simulator:
             observation = {"agent_pos": observation["agent_pos"]}
 
         return observation, info
+
+    def reset_without_cubes(self, seed=None):
+        self.env.envs[0]._ensure_world()
+        # The upstream reset writes velocities to all cubes, so leave them dynamic.
+        self.set_active_cubes([], freeze_inactive=False)
+        return self.reset(seed=seed)
+
+    def robot_overlap_at_spawn(self, position):
+        from carb import Float3, Float4
+        from omni.physx import get_physx_scene_query_interface
+
+        robot_hit = None
+
+        def report_hit(hit):
+            nonlocal robot_hit
+            for path in (hit.rigid_body, hit.collision):
+                if path == ROBOT_PATH or path.startswith(f"{ROBOT_PATH}/"):
+                    robot_hit = path
+                    return False
+            return True
+
+        get_physx_scene_query_interface().overlap_box(
+            Float3(*([CUBE_SIZE / 2] * 3)), Float3(*position),
+            Float4(0.0, 0.0, 0.0, 1.0), report_hit,
+        )
+        return robot_hit
+
+    def spawn_cubes(self, cube_positions):
+        indices = list(cube_positions)
+        self.set_cube_poses(
+            np.asarray(list(cube_positions.values())),
+            np.tile([1., 0., 0., 0.], (len(indices), 1)),
+            cube_indices=indices,
+        )
+        self.set_active_cubes(indices)
     
     def step(self, action):
         action = np.asarray(
@@ -194,6 +248,13 @@ class Simulator:
             # return the positions and orientations of the 4 cubes
             return positions.numpy(), orientations.numpy()
 
+    def get_cube_table_clearance(self, cube_index):
+        positions, orientations = self.get_cube_poses()
+        rotation = Rotation.from_quat(orientations[cube_index], scalar_first=True)
+        # The lowest corner depends on the cube's orientation during the grasp.
+        vertical_half_extent = (CUBE_SIZE / 2) * np.abs(rotation.as_matrix()[2]).sum()
+        return float(positions[cube_index, 2] - vertical_half_extent - self.table_height)
+
 
     def set_cube_pose(self, cube_index, position, orientation=None):
         from isaacsim.core.experimental.prims import RigidPrim
@@ -251,7 +312,7 @@ class Simulator:
 
         return positions
 
-    def set_active_cubes(self, cube_indices: list[int]):
+    def set_active_cubes(self, cube_indices: list[int], *, freeze_inactive=True):
 
         from pxr import UsdGeom, UsdPhysics
         from isaacsim.core.experimental.utils.stage import get_current_stage
@@ -292,7 +353,7 @@ class Simulator:
 
             # Freeze inactive cubes
             UsdPhysics.RigidBodyAPI(prim).GetKinematicEnabledAttr().Set(
-                not active
+                freeze_inactive and not active
             )
 
         # Reset velocities of active cubes
@@ -310,8 +371,9 @@ class Simulator:
 
         print(f"Active cubes: {sorted(active_indices)}")
 
-    def settle (self, observation, num_steps=10):
-        hold_action = observation['agent_pos'][0].copy()
+    def settle(self, observation, num_steps=10, *, hold_action=None):
+        if hold_action is None:
+            hold_action = observation["agent_pos"][0].copy()
 
         for _ in range(num_steps):
 

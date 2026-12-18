@@ -38,3 +38,6 @@ IK_DAMPING = 0.02
 ORIENTATION_WEIGHT = 0.1
 MAX_JOINT_STEP = 0.5
 MAX_IK_ITERATIONS = 300
+
+# Increase the arm's position-drive damping to reduce oscillation near waypoints.
+ARM_JOINT_DAMPING_SCALE = 15.0

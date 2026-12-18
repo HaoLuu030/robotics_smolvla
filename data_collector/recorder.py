@@ -10,12 +10,13 @@ from PIL import Image
 
 class EpisodeRecorder:
 
-    def __init__(self, root_dir="data/episodes", fps=30):
+    def __init__(self, root_dir="data/episodes", fps=30, *, keep_failed=True):
 
         self.root_dir = Path(root_dir)
         self.root_dir.mkdir(parents=True, exist_ok=True)
 
         self.fps = float(fps)
+        self.keep_failed = keep_failed
 
         if self.fps <= 0:
             raise ValueError("FPS must be positive.")
@@ -172,7 +173,7 @@ class EpisodeRecorder:
         if not self.active:
             return
 
-        if not success:
+        if not success and not self.keep_failed:
             rmtree(self.episode_dir)
             self.active = False
             print(f"[RECORDER] Failed attempt discarded. Reason: {failure_reason or 'placement failed'}.")
@@ -215,12 +216,14 @@ class EpisodeRecorder:
         )       
 
         self.metadata.update({
-            "status": "completed",
-            "success": True,
+            "status": "completed" if success else "failed",
+            "success": bool(success),
             "num_observations": len(self.states),
             "num_actions": len(self.actions),
             "end_time": time.time()
         })
+        if failure_reason is not None:
+            self.metadata["failure_reason"] = failure_reason
         self._save_metadata()
 
         destination = self.root_dir / f"episode_{self.metadata['episode_id']:03d}"

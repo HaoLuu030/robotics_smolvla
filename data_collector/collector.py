@@ -49,6 +49,13 @@ def main(argv=None):
     )
     parser.add_argument("--task-name", default=DEFAULT_TASK_NAME, help="Task instruction saved in each recording.")
     parser.add_argument("--episodes", type=int, help="Number of successful placements to collect. Defaults to one.")
+    parser.add_argument("--log-grasp-handoff", action="store_true",
+                        help="Log TCP error and velocity at the approach-to-descent handoff.")
+    retention = parser.add_mutually_exclusive_group()
+    retention.add_argument("--keep-failed", dest="keep_failed", action="store_true", default=True,
+                           help="Keep failed attempts in the raw batch (default).")
+    retention.add_argument("--discard-failed", dest="keep_failed", action="store_false",
+                           help="Save only successful attempts in the raw batch.")
     export = parser.add_mutually_exclusive_group()
     export.add_argument("--convert", action="store_true", help="Export to LeRobot after recording.")
     export.add_argument("--raw-only", action="store_true", help="Save only raw recordings (the default).")
@@ -95,7 +102,11 @@ def main(argv=None):
     sim = Simulator(capture_images=True, box_center=scene.tray_center)
 
     try:
-        collector = Collector(sim, scene=scene, task_name=task_name, recording_root=staging / "episodes")
+        collector = Collector(
+            sim, scene=scene, task_name=task_name, recording_root=staging / "episodes",
+            keep_failed=args.keep_failed,
+            log_grasp_handoff=args.log_grasp_handoff,
+        )
         successful_episodes = []
         for attempt in range(1, max_attempts + 1):
             seed_offset = attempt - 1

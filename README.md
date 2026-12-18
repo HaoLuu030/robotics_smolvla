@@ -172,7 +172,9 @@ Increase `--episodes` for a larger batch. When you specify this option, the coll
 
 Batches go to `data/DD_MM_YYYY_<successes>ep/`, using the local date and the actual number of successes. Repeated folder names get a suffix such as `_2`.
 
-Collection saves successful raw recordings by default. New batches number them consecutively starting at `episode_001`. If attempts 1 and 3 succeed and attempt 2 fails, the saved folders are `episode_001` and `episode_002`. Failed attempts still count toward `--max-attempts`. Pass `--convert` to also export the batch at the end of collection if the LeRobot converter is set up.
+Collection keeps both successful and failed raw attempts by default. Use `--keep-failed` to select that explicitly, or `--discard-failed` to save only successful attempts. Saved folders are numbered consecutively from `episode_001`. If attempts 1 and 3 succeed and attempt 2 fails, discard mode saves two folders. Keep mode saves three, with the failed attempt marked in its `metadata.json`.
+
+Failures count toward `--max-attempts` in both modes. Pass `--convert` to export the successful episodes at the end of collection if the LeRobot converter is set up.
 
 If you have `ffplay` installed, you can play the raw front camera frames. Substitute your batch and episode folder, and use the FPS listed in the episode's `metadata.json`:
 
