@@ -80,16 +80,6 @@ Run the following commands from the project root with the Isaac Sim Conda enviro
 
 Use `--scene PATH` with either command to select another scene file. Use `--cube X Y` to place just the scene's target cube at a fixed position. In the viewport, the blue rectangle shows the shared spawn area for every cube.
 
-### Show the robot home clearance
-
-The home-clearance ring is hidden by default. Add this switch to show it in purple:
-
-```bash
-python scripts/view_spawn_bounds.py view --show-home-clearance
-```
-
-The ring marks a reserved area near the arm's starting pose. Its radius includes the cube's footprint, so the line represents the limit for cube centers. The switch changes only the preview. The current sampler checks clearance around the tray and between cubes. Collection and rollout also test the requested cube positions against the arm's actual home pose before spawning. See [the randomizer](core/randomizer.py).
-
 ### Change the spawn bounds
 
 Pass `--x-range MIN MAX` or `--y-range MIN MAX` to change the limits in meters. Each option can be set on its own.
