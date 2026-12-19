@@ -64,7 +64,40 @@ def mark_bounds(stage, scene):
         bar.CreateDisplayColorAttr([Gf.Vec3f(0.02, 0.75, 1.0)])
 
 
-def view_scene(scene, positions, *, show_home_clearance=False, draw_overlay=None, overlay_labels=()):
+def mark_tcp(stage, simulator):
+    from pxr import Gf, UsdGeom
+
+    # The TCP offset is expressed in the gripper frame, so the marker follows
+    # the gripper automatically as the robot moves.
+    marker = UsdGeom.Sphere.Define(stage, f"{simulator.gripper_frame_path}/TcpMarker")
+    marker.CreateRadiusAttr(0.004)
+    marker.AddTranslateOp().Set(Gf.Vec3d(*map(float, simulator.tcp_offset)))
+    marker.CreateDisplayColorAttr([Gf.Vec3f(1.0, 0.15, 0.75)])
+    return marker
+
+
+def tcp_marker_offset(marker):
+    from pxr import UsdGeom
+
+    cache = UsdGeom.XformCache()
+    prim = marker.GetPrim()
+    world_point = cache.GetLocalToWorldTransform(prim).ExtractTranslation()
+    parent_transform = cache.GetLocalToWorldTransform(prim.GetParent())
+    return list(parent_transform.GetInverse().Transform(world_point))
+
+
+def save_tcp_point(path, fallback_data, offset):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = dict(fallback_data)
+    data["tcp_offset"] = offset
+    CubeScene.from_data(data)
+    save_scene(path, data)
+
+
+def view_scene(scene, positions, *, show_home_clearance=False, show_tcp=False,
+               draw_overlay=None, overlay_labels=(), scene_path=None, scene_data=None):
     tray = scene.tray_center
     os.environ.setdefault("OMNI_KIT_ACCEPT_EULA", "YES")
     from isaacsim import SimulationApp
@@ -81,6 +114,8 @@ def view_scene(scene, positions, *, show_home_clearance=False, draw_overlay=None
         # Reuse the GUI app when the tabletop environment asks for its app.
         env._APP = app
         simulator = Simulator(capture_images=False, box_center=tray)
+        simulator.tcp_offset = simulator.tcp_offset.copy()
+        simulator.tcp_offset[:] = scene.tcp_offset
         if positions is None:
             simulator.reset(seed=scene.seed)
             simulator.set_active_cubes([])
@@ -90,11 +125,15 @@ def view_scene(scene, positions, *, show_home_clearance=False, draw_overlay=None
         mark_bounds(stage, scene)
         if show_home_clearance:
             mark_home_clearance(stage)
+        if show_tcp:
+            marker = mark_tcp(stage, simulator)
         if draw_overlay is not None:
             draw_overlay(stage)
         set_camera_view(eye=[0.53, -0.35, 0.70], target=[0.20, 0.0, 0.0])
 
-        height = 135 + 20 * (show_home_clearance + len(overlay_labels))
+        height = 135 + 20 * (show_home_clearance + show_tcp + len(overlay_labels))
+        if show_tcp and scene_path is not None:
+            height += 80
         legend = ui.Window("Cube Spawn Limits", width=340, height=height)
         with legend.frame:
             with ui.VStack(spacing=5):
@@ -102,6 +141,22 @@ def view_scene(scene, positions, *, show_home_clearance=False, draw_overlay=None
                 ui.Label(f"Blue rectangle: Y {scene.y_range[0]:.3f} to {scene.y_range[1]:.3f} m")
                 if show_home_clearance:
                     ui.Label("Purple ring: robot home clearance for cube centers")
+                if show_tcp:
+                    ui.Label("Pink sphere: gripper TCP (4 mm radius)")
+                    if scene_path is not None:
+                        ui.Label("Select TcpMarker in the Stage and move it.")
+                        status = ui.Label("TCP offset: " + ", ".join(f"{v:.4f}" for v in scene.tcp_offset))
+
+                        def save_marker():
+                            try:
+                                offset = tcp_marker_offset(marker)
+                                save_tcp_point(scene_path, scene_data, offset)
+                                simulator.tcp_offset[:] = offset
+                                status.text = "Saved TCP: " + ", ".join(f"{v:.4f}" for v in offset)
+                            except (OSError, ValueError) as error:
+                                status.text = f"Save failed: {error}"
+
+                        ui.Button("Save TCP point", clicked_fn=save_marker)
                 for label in overlay_labels:
                     ui.Label(label)
                 ui.Label(f"Tray center: X {tray[0]:.3f} m, Y {tray[1]:.3f} m")
@@ -136,6 +191,8 @@ def main():
                              help="Tray center in tabletop coordinates (meters)")
         command.add_argument("--cube", nargs=2, metavar=("X", "Y"), type=float,
                              help="Use one fixed target cube at these tabletop coordinates (meters)")
+        command.add_argument("--tcp", nargs=3, metavar=("X", "Y", "Z"), type=float,
+                             help="TCP offset relative to the gripper frame (meters)")
         command.add_argument("--x-range", nargs=2, metavar=("MIN", "MAX"), type=float,
                              help="Cube spawn bounds along X (meters)")
         command.add_argument("--y-range", nargs=2, metavar=("MIN", "MAX"), type=float,
@@ -143,10 +200,12 @@ def main():
         if mode == "view":
             command.add_argument("--show-home-clearance", action="store_true",
                                  help="Draw the robot home clearance ring in the viewport")
+            command.add_argument("--show-tcp", action="store_true",
+                                 help="Show the gripper tool center point as a pink sphere")
 
     argv = sys.argv[1:]
     if not argv or argv[0] in {
-        "--tray", "--cube", "--scene", "--x-range", "--y-range", "--show-home-clearance",
+        "--tray", "--cube", "--tcp", "--scene", "--x-range", "--y-range", "--show-home-clearance", "--show-tcp",
     }:
         argv = ["view", *argv]
     args = parser.parse_args(argv)
@@ -162,6 +221,8 @@ def main():
         CubeScene.from_data(data)
         if args.tray is not None:
             data["tray"] = args.tray
+        if args.tcp is not None:
+            data["tcp_offset"] = args.tcp
         if args.cube is not None:
             data["cubes"] = {data["target"]: args.cube}
             data.pop("seed", None)
@@ -179,7 +240,8 @@ def main():
             return
     except (OSError, ValueError) as error:
         parser.error(f"Invalid scene: {error}")
-    view_scene(scene, positions, show_home_clearance=args.show_home_clearance)
+    view_scene(scene, positions, show_home_clearance=args.show_home_clearance,
+               show_tcp=args.show_tcp or args.tcp is not None, scene_path=path, scene_data=data)
 
 
 if __name__ == "__main__":

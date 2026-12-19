@@ -36,9 +36,12 @@ def released_in_tray(simulator, cube_index):
 
 def run_rollout(simulator, policy, scene, *, task_name=DEFAULT_TASK_NAME, simulator_seed=42,
                 randomizer_seed=None, policy_seed=42, distribution=DEFAULT_SPAWN_DISTRIBUTION,
-                max_steps=900, success_hold_steps=10, require_home=False, record_dir=None):
+                max_steps=900, success_hold_steps=10, require_home=False, record_dir=None,
+                ema_alpha=1.0):
     if max_steps < 1 or success_hold_steps < 1:
         raise ValueError("Step limits must be positive.")
+    if not 0.0 < ema_alpha <= 1.0:
+        raise ValueError("EMA alpha must be in (0, 1].")
     observation, _, metadata, failure_reason = initialize_scene(
         simulator, scene, task_name=task_name, simulator_seed=simulator_seed,
         randomizer_seed=randomizer_seed, distribution=distribution,
@@ -50,7 +53,8 @@ def run_rollout(simulator, policy, scene, *, task_name=DEFAULT_TASK_NAME, simula
         recorder.start_episode(
             observation, images,
             {**metadata, "source": "policy_rollout", "policy_seed": policy_seed,
-             "checkpoint": str(policy.checkpoint), "require_home": require_home},
+             "checkpoint": str(policy.checkpoint), "require_home": require_home,
+             "ema_alpha": ema_alpha},
         )
 
     success = False
@@ -64,11 +68,16 @@ def run_rollout(simulator, policy, scene, *, task_name=DEFAULT_TASK_NAME, simula
             lower, upper = simulator.get_joint_limits()
             lower = np.append(lower, 0.0)
             upper = np.append(upper, 100.0)
+            previous_arm_action = None
             while steps < max_steps:
                 action = np.asarray(policy.select_action(observation, images, task_name), dtype=np.float32)
                 if action.shape != (6,) or not np.isfinite(action).all():
                     raise ValueError("Policy action must contain six finite joint targets.")
                 action = np.clip(action, lower, upper).astype(np.float32)
+                if ema_alpha < 1.0:
+                    if previous_arm_action is not None:
+                        action[:5] = ema_alpha * action[:5] + (1.0 - ema_alpha) * previous_arm_action
+                    previous_arm_action = action[:5].copy()
                 observation, _, terminated, truncated, _ = simulator.step(action)
                 steps += 1
                 images = simulator.get_camera_images()
@@ -122,12 +131,24 @@ def nonnegative_int(value):
     return number
 
 
+def ema_alpha_value(value):
+    number = float(value)
+    if not 0.0 < number <= 1.0:
+        raise argparse.ArgumentTypeError("must be in (0, 1]")
+    return number
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", help=f"Local checkpoint, its pretrained_model directory, or {BASE_MODEL_ID}")
     parser.add_argument("--scene", type=Path, default=PROJECT_ROOT / "my_scene.json")
-    parser.add_argument("--target-position", nargs=2, type=float, metavar=("X", "Y"),
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--target-position", nargs=2, type=float, metavar=("X", "Y"),
                         help="Fixed target cube spawn coordinates in meters")
+    target.add_argument("--target-cell", nargs=2, type=int, metavar=("ROW", "COLUMN"),
+                        help="Uniformly sample the target in a one-based grid cell.")
+    parser.add_argument("--grid", type=Path, default=Path(__file__).resolve().parent.parent / "grid_spawns.json",
+                        help="Saved grid bounds for --target-cell.")
     parser.add_argument("--task-name", help="Task instruction supplied to the policy")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--simulator-seed", type=nonnegative_int, default=42)
@@ -135,6 +156,8 @@ def main(argv=None):
     parser.add_argument("--policy-seed", type=nonnegative_int, default=42)
     parser.add_argument("--distribution", choices=SPAWN_DISTRIBUTIONS, default=DEFAULT_SPAWN_DISTRIBUTION)
     parser.add_argument("--max-steps", type=positive_int, default=900)
+    parser.add_argument("--ema-alpha", type=ema_alpha_value, default=1.0,
+                        help="Arm action EMA weight (0 < alpha <= 1; 1 disables smoothing)")
     parser.add_argument("--success-hold-steps", type=positive_int, default=10)
     parser.add_argument("--require-home", action="store_true", help="Also require the robot to return home")
     parser.add_argument("--record-dir", type=Path, help="Save the live rollout as a raw episode")
@@ -143,13 +166,16 @@ def main(argv=None):
         scene = CubeScene.from_file(args.scene)
         if args.target_position is not None:
             scene = scene.with_target_position(*args.target_position)
+        elif args.target_cell is not None:
+            scene = scene.with_target_cell(args.grid, *args.target_cell)
+            scene.positions(scene.seed, distribution=args.distribution)
         task_name = DEFAULT_TASK_NAME if args.task_name is None else args.task_name.strip()
         if not task_name:
             raise ValueError("Task instruction cannot be empty.")
         if find_spec("lerobot") is None or find_spec("transformers") is None:
             raise ValueError("Run with the LeRobot environment containing the smolvla training extra.")
         checkpoint = resolve_checkpoint(args.checkpoint)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
 
     from core.simulator import Simulator
@@ -161,7 +187,7 @@ def main(argv=None):
             simulator, policy, scene, task_name=task_name, simulator_seed=args.simulator_seed,
             randomizer_seed=args.spawn_seed, policy_seed=args.policy_seed, distribution=args.distribution,
             max_steps=args.max_steps, success_hold_steps=args.success_hold_steps,
-            require_home=args.require_home, record_dir=args.record_dir,
+            require_home=args.require_home, record_dir=args.record_dir, ema_alpha=args.ema_alpha,
         )
         print(json.dumps(result, indent=2))
         return 0 if result["success"] else 1

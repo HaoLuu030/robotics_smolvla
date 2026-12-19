@@ -3,9 +3,9 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 if __package__:
-    from .config import ARM_JOINT_DAMPING_SCALE, BOX_CENTER, HOME_JOINTS
+    from .config import ARM_JOINT_DAMPING_SCALE, BOX_CENTER, HOME_JOINTS, TCP_OFFSET
 else:
-    from config import ARM_JOINT_DAMPING_SCALE, BOX_CENTER, HOME_JOINTS
+    from config import ARM_JOINT_DAMPING_SCALE, BOX_CENTER, HOME_JOINTS, TCP_OFFSET
 
 # project path
 PROJECT_ROOT= Path(__file__).resolve().parent.parent
@@ -55,7 +55,7 @@ class Simulator:
         self.gripper_path = f"{ROBOT_PATH}/gripper"
         # for tcp (tool connecting point)
         self.gripper_frame_path = f"{self.gripper_path}/gripperframe"
-        self.tcp_offset = np.array([0, 0.015, 0.02])
+        self.tcp_offset = np.array(TCP_OFFSET)
         # define capture_images attribute
         self.capture_images = capture_images
         world = self.env.envs[0]._ensure_world()

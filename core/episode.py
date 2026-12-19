@@ -9,6 +9,7 @@ from .randomizer import DEFAULT_SPAWN_DISTRIBUTION
 
 def initialize_scene(simulator, scene, *, task_name, simulator_seed=42, randomizer_seed=None,
                      distribution=DEFAULT_SPAWN_DISTRIBUTION):
+    simulator.tcp_offset = np.asarray(scene.tcp_offset, dtype=float)
     if randomizer_seed is None:
         randomizer_seed = scene.seed
     cube_positions = scene.positions(randomizer_seed, distribution=distribution)
@@ -45,8 +46,9 @@ def initialize_scene(simulator, scene, *, task_name, simulator_seed=42, randomiz
     metadata = {
         "task": task_name,
         "simulator_seed": simulator_seed,
-        "randomizer_seed": randomizer_seed if scene.fixed_positions is None and
-        (scene.target_position is None or len(scene.active_indices) > 1) else None,
+        "randomizer_seed": randomizer_seed if scene.target_cell_bounds is not None or
+        (scene.fixed_positions is None and
+         (scene.target_position is None or len(scene.active_indices) > 1)) else None,
         "spawn_distribution": distribution if scene.fixed_positions is None and
         (scene.target_position is None or len(scene.active_indices) > 1) else None,
         "active_cube_indices": list(scene.active_indices),
@@ -57,4 +59,10 @@ def initialize_scene(simulator, scene, *, task_name, simulator_seed=42, randomiz
         },
         "initial_cube_positions_m": settled_positions,
     }
+    if scene.target_cell_bounds is not None:
+        metadata["target_cell_bounds_m"] = {
+            "x": list(scene.target_cell_bounds[0]),
+            "y": list(scene.target_cell_bounds[1]),
+        }
+        metadata["target_spawn_distribution"] = "uniform"
     return observation, info, metadata, failure_reason

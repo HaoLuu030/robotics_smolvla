@@ -4,6 +4,13 @@ A robotics simulation and data collection project using the SO101 robotic arm, N
 
 The workflow is to preview and save a tabletop layout, collect pick-and-place episodes, fine-tune SmolVLA on the exported dataset, then evaluate the learned policy in Isaac Sim.
 
+## Workflow
+
+1. [Preview and save a scene](#1-preview-and-save-a-scene), including cube spawn bounds, tray position and gripper TCP calibration.
+2. [Collect expert demonstrations](#2-collect-an-episode) and export successful episodes to LeRobot v3.0.
+3. [Fine-tune SmolVLA](#3-fine-tune-smolvla) or resume from a saved training checkpoint.
+4. [Evaluate the policy](#4-run-a-single-smolvla-rollout) with individual rollouts and paired grid benchmarks.
+
 ## Setup
 
 - Compatible NVIDIA GPU and driver
@@ -35,7 +42,7 @@ git lfs install
 Clone the repository, including its submodules:
 
 ```bash
-git clone --recurse-submodules https://github.com/YOUR_USERNAME/robotics_smolvla.git
+git clone --recurse-submodules https://github.com/HAOLUU030/robotics_smolvla.git
 cd robotics_smolvla
 ```
 
@@ -75,6 +82,10 @@ Run the following commands from the project root with the Isaac Sim Conda enviro
 | Command | What it does |
 |---|---|
 | `python scripts/view_spawn_bounds.py view` | Opens the saved layout in Isaac Sim and stays open until you close the window. |
+| `python scripts/view_spawn_bounds.py view --show-home-clearance` | Overlays the nominal robot home clearance ring for visual inspection. |
+| `python scripts/view_spawn_bounds.py view --show-tcp` | Shows a pink sphere at the gripper's tool center point (TCP), which follows the gripper as it moves. |
+| `python scripts/view_spawn_bounds.py view --tcp 0 0.015 0.02` | Previews a custom TCP offset in the gripper frame. Move `TcpMarker` in the Stage and click **Save TCP point** to save the calibration to the scene. |
+| `python scripts/view_spawn_bounds.py save --tcp 0 0.015 0.02` | Saves the TCP offset directly to the scene JSON, for subsequent scene previews and episode collection. |
 | `python scripts/view_spawn_bounds.py view --tray 0.32 0.15` | Previews a different tray position for this session. |
 | `python scripts/view_spawn_bounds.py save --tray 0.32 0.15` | Saves the tray position to `my_scene.json` and preserves the cube settings and seed. |
 
@@ -114,9 +125,9 @@ For fixed positions, map each cube name to its `[x, y]` coordinates and omit `se
 }
 ```
 
-The default cube-center bounds are **X 0.170 to 0.290 m** and **Y −0.130 to +0.130 m**. When the `tray` field is omitted, the tray center defaults to `[0.32, 0.125]`.
+The default cube-center bounds are **X 0.170 to 0.250 m** and **Y −0.130 to +0.130 m**. When the `tray` field is omitted, the tray center defaults to `[0.32, 0.125]`.
 
-The checked-in `my_scene.json` currently activates only the red cube, sets the tray center to `[0.15, 0.20]`, and uses X `[0.13, 0.28]` and Y `[-0.12, 0.20]`. Preview the saved layout before collecting a batch.
+The current `my_scene.json` activates only the red cube, sets the tray center to `[0.15, 0.20]`, uses X `[0.13, 0.28]` and Y `[-0.13, 0.20]`, and stores `tcp_offset: [0.0, 0.015, 0.025]`. The optional `tcp_offset` field contains three finite coordinates in meters relative to the gripper frame. Scenes without it use `[0.0, 0.015, 0.02]` from `core/config.py`. Collection and single-rollout evaluation apply the scene calibration during initialization. Preview the saved layout before collecting a batch.
 
 ### Understand spawn sampling
 
@@ -141,7 +152,25 @@ python scripts/grid_spawner.py view --rows 4 --columns 6
 python scripts/grid_spawner.py save --rows 4 --columns 6 --output grid_spawns.json
 ```
 
-Both commands read `my_scene.json` by default and accept `--scene PATH` for another scene. Only `save` writes the JSON. The file contains grid edges, the tray position, and the target color. Every cell has one-based row and column IDs and its own `x_range` and `y_range` in meters. This includes cells that overlap the tray, so a future benchmark runner can generate positions and apply clearance checks at evaluation time.
+Both commands read `my_scene.json` by default and accept `--scene PATH` for another scene. Only `save` writes the JSON. The file contains grid edges, the tray position, and the target color. Every cell has one-based row and column IDs and its own `x_range` and `y_range` in meters. This includes cells that overlap the tray, so the benchmark runner can generate positions and apply clearance checks at evaluation time. The existing `grid_spawns.json` is a 5-row × 3-column snapshot with Y bounds `[-0.12, 0.20]`. Regenerate it after adjusting the scene when you want the grid to match the new bounds.
+
+
+Grid cell numbers are **1-indexed**. Row 1 starts at the minimum Y coordinate and column 1 starts at the minimum X coordinate. Rows increase along +Y and columns increase along +X.
+
+For the saved 5-row × 3-column grid, each entry below is `(row, column)`.
+
+```text
+          +Y
+           ^
+Row 5    (5,1)  (5,2)  (5,3)
+Row 4    (4,1)  (4,2)  (4,3)
+Row 3    (3,1)  (3,2)  (3,3)
+Row 2    (2,1)  (2,2)  (2,3)
+Row 1    (1,1)  (1,2)  (1,3)  --> +X
+         min X
+```
+
+Cell `(1, 1)` is at the minimum-X, minimum-Y corner of the spawn bounds. The diagram uses world coordinates.
 
 ## 2. Collect an episode
 
@@ -166,7 +195,15 @@ python -m data_collector.collector --scene my_scene.json --target-position 0.22 
 
 The target uses this position for every attempt. Other active cubes retain their scene settings, including the selected `--distribution` for randomized cubes. The position must satisfy the scene's spawn bounds and clearance checks. Omit `--target-position` to resume ordinary scene sampling.
 
-Increase `--episodes` for a larger batch. When you specify this option, the collector allows up to three attempts per requested success by default. Set `--max-attempts` to change the total limit. An attempt succeeds when the selected cube finishes inside the tray and the arm returns home.
+To collect additional demonstrations in a specific evaluation cell, use its one-based row and column from the saved grid:
+
+```bash
+python -m data_collector.collector --scene my_scene.json --grid grid_spawns.json --target-cell 2 3 --episodes 20
+```
+
+The target is sampled uniformly within that cell on each attempt, subject to clearance checks. Other cubes retain their scene settings and sampling distribution. Use the same grid as your evaluation, and ensure the selected cell fits within the scene bounds. `--target-cell` and `--target-position` are mutually exclusive. The rollout command also accepts `--target-cell` and `--grid`.
+
+Increase `--episodes` for a larger batch. When you specify this option, the collector allows up to three attempts per requested success by default. Set `--max-attempts` to change the total limit. A bare run without `--episodes` defaults to one attempt. An attempt succeeds when the selected cube finishes inside the tray and the arm returns home.
 
 ### Expert pick-and-place sequence
 
@@ -175,12 +212,11 @@ The scripted expert uses inverse kinematics (IK) to generate joint targets for t
 | Phase | Movement |
 |---|---|
 | Home | Move the arm to its home pose before spawning cubes. Check for overlap with the robot at home. |
-| Approach | Move along one continuous IK trajectory to 70 mm above the cube center, opening and orienting the gripper during the movement. |
+| Approach | Move along one continuous IK trajectory to 55–70 mm above the cube center depending on its distance from the robot base, opening and orienting the gripper during the movement. |
 | Descend | Move vertically to 10 mm above the cube center. |
 | Grasp | Close the gripper around the cube. |
 | Lift | Raise the cube, retracting toward the base when the arm is extended. Check the actual cube bottom clearance and attempt recovery if needed. |
-| Pre-tray | Move to a point outside the tray while gaining enough height to clear its rim. |
-| Transfer | Follow a continuous diagonal path toward the tray center. Limit descent while any part of the cube is outside the safe interior. |
+| Transfer | Move continuously toward a point above the tray center, gaining measured rim clearance before crossing. Begin descent within 10 mm of the tray center once the cube footprint is safely inside and the rise has finished. Abort if the cube leaves the safe interior during descent. |
 | Release | Open the gripper partially to drop the cube just above the tray floor. |
 | Retreat | Lift the open gripper vertically until its tips clear the rim, then return home and verify placement. |
 
@@ -190,22 +226,33 @@ Task-specific settings are in [`data_collector/tasks/pick_and_place/config.py`](
 
 | Setting | Current value | Purpose |
 |---|---:|---|
-| `APPROACH_HEIGHT` | 0.07 | Approach TCP height above the cube center. |
+| `APPROACH_HEIGHT` | 0.07 | Maximum approach TCP height above the cube center. |
+| `MIN_APPROACH_HEIGHT` | 0.055 | Minimum approach TCP height above the cube center. |
+| `APPROACH_HEIGHT_START_RADIUS` | 0.265 | Begin lowering the approach height and increasing approach tolerances beyond this horizontal cube distance from the robot base. |
+| `APPROACH_POSITION_TOLERANCE` | 0.007 | Approach position tolerance at close distances. |
+| `MAX_APPROACH_POSITION_TOLERANCE` | 0.010 | Maximum approach position tolerance at full extension. |
+| `MAX_APPROACH_ORIENTATION_TOLERANCE` | 15 degrees | Maximum approach orientation tolerance at full extension. |
+| `APPROACH_HEIGHT_END_RADIUS` | 0.32 | End radius for normalized approach distance. |
+| `APPROACH_HEIGHT_REDUCTION_RATE` | 1.1 | Initial multiplier for the rate of approach height reduction. |
+| `APPROACH_HEIGHT_REDUCTION_ACCELERATION` | 0.5 | Additional reduction multiplier proportional to normalized approach distance. |
 | `GRASP_HEIGHT` | 0.01 | Grasp TCP height above the cube center. |
 | `LIFT_RETRACTION_START_RADIUS` | 0.18 | Begin inward retraction beyond this distance from the robot base. |
 | `LIFT_RETRACTION_FULL_RADIUS` | 0.26 | Reach maximum retraction at this distance. |
+| `LIFT_RETRACTION_RATE` | 0.5 | Initial multiplier for inward retraction. |
+| `LIFT_RETRACTION_ACCELERATION` | 0.5 | Additional retraction multiplier proportional to normalized base distance. |
 | `MAX_LIFT_RETRACTION` | 0.04 | Maximum inward movement during the initial lift. |
 | `LIFT_CLEARANCE_TARGET` | 0.05 | Desired cube-bottom height above the table. |
 | `MIN_CUBE_TABLE_CLEARANCE` | 0.04 | Minimum measured cube-bottom height required before moving toward the tray. |
 | `LIFT_RECOVERY_ATTEMPTS` | 2 | Maximum additional lift attempts when the initial lift reaches its TCP target but cube clearance is insufficient. |
 | `LIFT_RECOVERY_MAX_RETRACTION` | 0.02 | Maximum inward retraction per recovery attempt. |
 | `TRAY_RIM_CLEARANCE` | 0.006 | Required clearance above the tray rim during crossing. |
-| `TRAY_TRANSFER_MARGIN` | 0.015 | Extra pre-tray clearance for tracking error. |
+| `TRAY_TRANSFER_MARGIN` | 0.015 | Extra transfer clearance for tracking error. |
+| `TRAY_DESCENT_START_RADIUS` | 0.010 | Maximum cube XY distance from tray center to start descent. |
 | `RELEASE_CUBE_CLEARANCE` | 0.005 | Desired gap between the cube bottom and tray floor at release. |
-| `RELEASE_GRIPPER_OPEN` | 30 degrees | Partial opening for release. |
+| `RELEASE_GRIPPER_OPEN` | 40 degrees | Partial opening for release. |
 | `RETREAT_LIFT_HEIGHT` | 0.04 | Minimum vertical TCP movement before returning home. |
 
-Shared IK settings are in [`core/config.py`](core/config.py). Cartesian movements must reach a position error below 5 mm and orientation error below 10 degrees, with TCP speed at or below 10 mm/s for three consecutive steps. The simulation runs at 30 control steps per second. Increased joint damping and smooth trajectory progression help reduce shaking at phase transitions.
+Shared IK settings are in [`core/config.py`](core/config.py). Cartesian movements use a default position tolerance of 5 mm and orientation tolerance of 10 degrees. Approach tolerances increase linearly from 7 to 10 mm and 10 to 15 degrees over the horizontal base distance range 0.265 to 0.32 m. All movements require TCP speed at or below 10 mm/s for three consecutive steps. The simulation runs at 30 control steps per second. Increased joint damping and smooth trajectory progression help reduce shaking at phase transitions.
 
 ### Debug failed placements
 
@@ -217,7 +264,7 @@ python -m data_collector.collector --scene my_scene.json \
     --log-grasp-handoff
 ```
 
-The log includes TCP tracking error, velocity, and cube displacement during approach. Failed attempts also record the failure reason and requested and settled cube positions in `metadata.json`. The rectangular spawn bounds define candidate positions, and successful IK and collision-free placement still depend on the actual robot workspace. During recent physics tests, close, middle, and far-center positions completed successfully, while some far positive-Y positions timed out during approach.
+The log includes TCP tracking error, velocity, and cube displacement during approach. Failed attempts also record the failure reason and requested and settled cube positions in `metadata.json`. The rectangular spawn bounds define candidate positions, and successful IK and collision-free placement still depend on the actual robot workspace. Earlier physics tests found successful close, middle, and far-center placements and approach timeouts at some far positive-Y positions. Recheck these positions after changes to the scene or motion settings.
 
 ### Find and inspect the recordings
 
@@ -235,6 +282,20 @@ ffplay -framerate 30 -autoexit \
 ```
 
 Change `images/front` to `images/wrist` for the wrist camera.
+
+Each raw episode contains:
+
+| File | Contents |
+|---|---|
+| `metadata.json` | Task instruction, seeds, spawn positions, FPS, outcome and failure reason when available. |
+| `states.npy` | Measured six-joint observations, including the initial observation. |
+| `actions.npy` | Six absolute joint targets per control step. |
+| `observation_timestamps.npy`, `action_timestamps.npy` | Simulation-relative timestamps. |
+| `wall_clock_observation_timestamps.npy` | Elapsed real time for diagnostics. |
+| `done_flags.npy` | Terminal flags aligned with actions. |
+| `images/front/`, `images/wrist/` | Numbered PNG observations from both cameras. |
+
+An episode with N actions has N+1 observations. LeRobot export pairs observation t with action t and saves N training frames.
 
 ### Append raw episodes to an existing batch
 
@@ -254,6 +315,17 @@ Set up the converter once from the Isaac Sim Conda environment:
 python -m venv --system-site-packages .venv/lerobot
 .venv/lerobot/bin/python -m pip install 'lerobot[dataset]==0.7.1'
 ```
+
+For a regular raw batch, export to its `lerobot/` directory. Replace `OLD_BATCH` with the actual directory name:
+
+```bash
+batch=data/OLD_BATCH
+.venv/lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
+    --output "$batch/lerobot" \
+    "$batch"/episodes/episode_*
+```
+
+Alternatively, collect with `--convert` to automatically create this export. Use `--lerobot-python PATH` if the converter interpreter is installed elsewhere. The exporter checks action/state alignment, frame counts, camera video counts and LeRobot v3.0 metadata.
 
 After appending, export the combined raw batch to a new directory. The converter skips failed attempts and rebuilds episode indices, metadata, and video files together:
 
@@ -281,9 +353,35 @@ Run a one-step smoke test from the project root on a machine with CUDA available
     --output-dir outputs/train/so101-smoke --steps 1 --batch-size 1
 ```
 
-The launcher accepts the batch folder or its `lerobot/` directory. LeRobot reads the dataset locally and downloads the pretrained `lerobot/smolvla_base` model on first use. The launcher maps `front` and `wrist` to the model's `camera1` and `camera2` inputs and saves checkpoints under the selected output directory. Hub uploads and Trackio are disabled.
+The launcher accepts the batch folder or the directory containing the LeRobot export directly (including `lerobot_combined/`). LeRobot reads the dataset locally and downloads the pretrained `lerobot/smolvla_base` model on first use. The launcher maps `front` and `wrist` to the model's `camera1` and `camera2` inputs and saves checkpoints under the selected output directory. Hub uploads and Trackio are disabled.
 
 For a longer run, choose a new output directory and omit `--steps` to use the default of 20,000. The default batch size is 4, and checkpoints are saved every 1,000 steps and at the end. Use `--dry-run` to inspect the generated command without starting training.
+
+### Resume training with learning rate warmup
+
+The 50-episode uniform dataset contains 28,325 frames. At batch size 4, approximately one epoch takes 7,082 training steps. Resume the 20,000-step checkpoint and continue to 70,820 total steps (10 epochs):
+
+```bash
+set -o pipefail
+.venv/lerobot/bin/python -u -m lerobot_tools.resume_smolvla \
+    --config_path=outputs/train/so101_50_ep_uniform/checkpoints/020000/pretrained_model/train_config.json \
+    --resume=true \
+    --steps=70820 \
+    --scheduler.type=resume_cosine \
+    --scheduler.resume_step=20000 \
+    --scheduler.num_warmup_steps=2000 \
+    --scheduler.num_decay_steps=70820 \
+    --scheduler.start_lr=2.5e-6 \
+    --scheduler.peak_lr=5e-5 \
+    --log_freq=100 \
+    2>&1 | tee -a outputs/train/so101_50_ep_uniform/training_resume.log
+```
+
+The resume launcher registers the `resume_cosine` scheduler and uses LeRobot to restore the model, optimizer, and scheduler state. The learning rate increases linearly from `2.5e-6` at step 20,000 to `5e-5` at step 22,000, then follows cosine decay to `2.5e-6` at step 70,820. The run appends console output, including loss and learning rate every 100 steps, to `training_resume.log` in the training output directory.
+
+If this resumed run is interrupted, use the same module and point `--config_path` at its latest checkpoint's `train_config.json`. Keep the original warmup start step and schedule settings to continue along the saved learning rate curve.
+
+The local run reached step **70,820**, with its final model saved under `outputs/train/so101_50_ep_uniform/checkpoints/070820/pretrained_model`. Its `last` checkpoint points to step 70,820. The training input was `data/training/lerobot` (50 episodes, 28,325 frames at 30 FPS).
 
 ## 4. Run a single SmolVLA rollout
 
@@ -314,6 +412,7 @@ To evaluate a fine-tuned checkpoint, run:
 Replace the checkpoint path and task instruction with those used for your training run. The rollout loads the checkpoint's saved preprocessing and postprocessing pipelines and uses the front and wrist camera frames and six measured joint values to predict absolute joint targets. It uses the same home-before-spawn initialization as expert collection, then runs the policy at 30 simulation steps per second.
 
 - **`--max-steps 900`** sets the default 30-second simulation-time limit.
+- **`--ema-alpha 0.7`** smooths the five arm joint commands using an exponential moving average. The default `1.0` disables smoothing. The gripper command and first arm command of each episode pass through without smoothing.
 - **`--target-position X Y`** fixes the target cube's spawn position in meters.
 - **`--spawn-seed`**, **`--simulator-seed`**, and **`--policy-seed`** control the starting scene, robot reset, and policy sampling.
 - **`--distribution uniform`** selects uniform sampling for randomized rollout scenes. Normal sampling is the default.
@@ -322,7 +421,32 @@ Replace the checkpoint path and task instruction with those used for your traini
 
 A placement is confirmed when the cube is inside the tray, near its floor, and separated from the gripper for ten consecutive control steps. Use `--success-hold-steps` to adjust that interval. The command prints the placement result, whether the arm returned home, the number of executed steps, and any failure reason. Each trial uses the saved scene directly without creating a LeRobot dataset.
 
-Use `scripts/grid_spawner.py` to prepare evaluation cell bounds for a future multi-trial benchmark.
+### Run a paired grid benchmark
+
+Compare checkpoints on the same stratified spawn positions, with two uniformly sampled spawns per valid cell:
+
+```bash
+.venv/lerobot/bin/python -m evaluation.benchmark \
+    outputs/train/so101_50_ep_uniform/checkpoints/015000/pretrained_model \
+    outputs/train/so101_50_ep_uniform/checkpoints/020000/pretrained_model \
+    --grid grid_spawns.json --rows 5 --columns 3 --spawns-per-cell 2 \
+    --output-dir outputs/benchmark/15k-vs-20k
+```
+
+The grid JSON supplies the target cube, tray position, and outer spawn bounds. The grid format currently omits TCP calibration, so benchmarks use the default offset in `core/config.py`. Single rollouts use their scene-specific calibration. Omit `--rows` and `--columns` to use the saved cells, or override either dimension to repartition the bounds. The benchmark checks tray clearance and robot overlap at home before loading the policies, then runs each checkpoint at the same fixed positions with the same simulator and policy seeds. Cells with no valid sampled position are listed in the manifest. `--spawn-seed` controls the shared sampling plan (default 100). The rollout options `--max-steps`, `--success-hold-steps`, and `--require-home` apply to all checkpoints.
+
+Use `--ema-alpha` to apply the same smoothing strength to all checkpoints in a benchmark. To compare smoothing strengths, run separate benchmarks with identical seeds and grid settings. Use a fresh output directory for each benchmark. `manifest.json` records the shared trial plan, skipped cells, and EMA alpha, `trials.csv` records individual outcomes and joint velocity/acceleration RMS, and `summary.csv` aggregates success rates by checkpoint and cell along with successful-trial mean duration and arm acceleration RMS. Rollouts record the executed joint commands, measured joint states, and camera frames. Arm smoothness aggregates the five arm joints, excluding the gripper. Compare the summary after all checkpoints have completed their planned trials.
+
+### Recorded evaluation results
+
+The local `outputs/benchmark/15k-vs-20k/summary.csv` records the following comparison on the same 28 starting positions across 14 valid grid cells. The 900-step limit was used, with 10 consecutive successful placement steps and optional homing disabled.
+
+| Checkpoint | Successful trials | Success rate | Mean successful duration |
+|---|---:|---:|---:|
+| 15,000 | 23/28 | 82.1% | 17.23 s |
+| 20,000 | 20/28 | 71.4% | 16.00 s |
+
+The final 70,820-step checkpoint also has a recorded successful single rollout at X `0.2461`, Y `0.0148` in 475 control steps (15.83 s). These results describe the saved local runs. A paired benchmark of the final checkpoint under the current scene and calibration remains pending. Generated training and evaluation outputs are local artifacts excluded from Git.
 
 ## Optional Hugging Face upload
 
@@ -359,12 +483,16 @@ robotics_smolvla/
 │   └── append_episodes.py     # Append successful raw recordings to a batch
 ├── lerobot_tools/
 │   ├── convert_to_lerobot.py  # Export a raw batch to LeRobot
-│   ├── validate_lerobot.py    # Inspect a local LeRobot dataset
+│   ├── validate_lerobot.py    # Inspect the legacy local LeRobot dataset
 │   ├── upload_dataset.py      # Upload a legacy dataset to the Hub
 │   ├── train_smolvla.py       # Fine-tune SmolVLA locally
+│   ├── resume_smolvla.py      # Resume training with a custom LR schedule
 │   └── inference.py          # Load a checkpoint and generate actions
 ├── evaluation/
-│   └── rollout.py            # Single-episode policy evaluation
+│   ├── rollout.py            # Single-episode policy evaluation
+│   └── benchmark.py          # Paired stratified checkpoint evaluation
+├── grid_spawns.json           # Saved evaluation grid
+├── spawn_sampling.txt         # Sampling distribution notes
 ├── my_scene.json              # Local pick-and-place scene
 ├── so101-tabletop-isaac/    # Git submodule
 ├── environment.yml
@@ -438,8 +566,11 @@ Installed dependencies and generated datasets are not stored in Git.
 - [x] Add a local SmolVLA fine-tuning command.
 - [x] Share scene initialization between expert collection and single-episode inference.
 - [x] Preview and save configurable evaluation grid bounds.
-- [ ] Implement multi-trial grid benchmark and aggregate success rates by cell.
-- [ ] Validate a full training run and evaluate the policy in simulation.
+- [x] Implement multi-trial grid benchmark and aggregate success rates by cell.
+- [x] Configure and save gripper TCP calibration per scene.
+- [x] Resume training with learning rate warmup and cosine decay.
+- [x] Complete a 70,820-step training run and verify a successful single rollout.
+- [ ] Benchmark the final checkpoint under the current scene and calibration.
 
 ## Acknowledgments
 

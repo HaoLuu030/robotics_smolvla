@@ -15,7 +15,7 @@ HOME_JOINTS = np.array([
 ], dtype=np.float32)
 
 # Cube spawning boundaries (meters)
-CUBE_X_RANGE = (0.17, 0.29)
+CUBE_X_RANGE = (0.17, 0.25)
 CUBE_Y_RANGE = (-0.130, 0.130)
 
 # Object geometry
@@ -34,6 +34,7 @@ GRIPPER_OPEN = 50.0
 GRIPPER_CLOSED = 0.0
 
 # IK parameters
+TCP_OFFSET = (0.0, 0.015, 0.02)
 DESIRED_AXIS = np.array([0., 0., 1.])
 
 POSITION_TOLERANCE = 0.005

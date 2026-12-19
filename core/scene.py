@@ -6,7 +6,7 @@ from math import isfinite
 
 import numpy as np
 
-from .config import BOX_CENTER, CUBE_SIZE, CUBE_X_RANGE, CUBE_Y_RANGE
+from .config import BOX_CENTER, CUBE_SIZE, CUBE_X_RANGE, CUBE_Y_RANGE, TCP_OFFSET
 from .randomizer import DEFAULT_SPAWN_DISTRIBUTION, has_cube_clearance, sample_cube_positions
 from .config import ACTIVE_CUBE_INDICES, CUBE_NAMES, TARGET_CUBE_INDEX
 
@@ -29,6 +29,23 @@ class CubeScene:
     x_range: tuple[float, float] = CUBE_X_RANGE
     y_range: tuple[float, float] = CUBE_Y_RANGE
     target_position: tuple[float, float, float] | None = None
+    tcp_offset: tuple[float, float, float] = TCP_OFFSET
+
+    target_cell_bounds: tuple[tuple[float, float], tuple[float, float]] | None = None
+
+    def with_target_cell(self, grid_path, row, column):
+        with grid_path.open(encoding="utf-8") as stream:
+            grid = json.load(stream)
+        cell = next((cell for cell in grid["cells"]
+                     if cell["row"] == row and cell["column"] == column), None)
+        if cell is None:
+            raise ValueError(f"Grid has no cell at row {row}, column {column}.")
+        x_range = parse_range(cell["x_range"], "X")
+        y_range = parse_range(cell["y_range"], "Y")
+        if not (self.x_range[0] <= x_range[0] < x_range[1] <= self.x_range[1]
+                and self.y_range[0] <= y_range[0] < y_range[1] <= self.y_range[1]):
+            raise ValueError("Selected cell is outside the scene spawn bounds.")
+        return replace(self, target_cell_bounds=(x_range, y_range), target_position=None)
 
     def with_target_position(self, x, y):
         if not self.x_range[0] <= x <= self.x_range[1] or not self.y_range[0] <= y <= self.y_range[1]:
@@ -43,10 +60,22 @@ class CubeScene:
         if self.fixed_positions is not None:
             positions = tuple(position if i == self.target_index else p
                               for i, p in zip(self.active_indices, self.fixed_positions, strict=True))
-            return replace(self, fixed_positions=positions)
-        return replace(self, target_position=position)
+            return replace(self, fixed_positions=positions, target_cell_bounds=None)
+        return replace(self, target_position=position, target_cell_bounds=None)
 
     def positions(self, seed, *, distribution=DEFAULT_SPAWN_DISTRIBUTION):
+        if self.target_cell_bounds is not None:
+            x_range, y_range = self.target_cell_bounds
+            reserved = [] if self.fixed_positions is None else [
+                p for i, p in zip(self.active_indices, self.fixed_positions, strict=True)
+                if i != self.target_index
+            ]
+            target = sample_cube_positions(
+                seed, num_cubes=1, box_center=self.tray_center,
+                x_range=x_range, y_range=y_range, distribution="uniform",
+                reserved_positions=reserved,
+            )[0]
+            return self.with_target_position(*target[:2]).positions(seed, distribution=distribution)
         positions = self.fixed_positions
         if positions is None:
             if self.target_position is not None:
@@ -76,8 +105,8 @@ class CubeScene:
 
     @classmethod
     def from_data(cls, data):
-        if not isinstance(data, dict) or set(data) - {"target", "cubes", "seed", "tray", "spawn_bounds"}:
-            raise ValueError("A scene needs target and cubes, with optional seed, tray, and spawn_bounds.")
+        if not isinstance(data, dict) or set(data) - {"target", "cubes", "seed", "tray", "spawn_bounds", "tcp_offset"}:
+            raise ValueError("A scene needs target and cubes, with optional seed, tray, spawn_bounds, and tcp_offset.")
 
         # Older scenes may contain a legacy target-only limit. All cubes now share X and Y.
         bounds = data.get("spawn_bounds", {})
@@ -91,6 +120,10 @@ class CubeScene:
                 or any(type(value) not in (int, float) or not isfinite(value) for value in tray)):
             raise ValueError("Tray needs two finite numeric coordinates [x, y] in meters.")
         tray_center = (float(tray[0]), float(tray[1]))
+        tcp_offset = data.get("tcp_offset", list(TCP_OFFSET))
+        if (not isinstance(tcp_offset, list) or len(tcp_offset) != 3
+                or any(type(value) not in (int, float) or not isfinite(value) for value in tcp_offset)):
+            raise ValueError("TCP offset needs three finite coordinates [x, y, z] in meters in the gripper frame.")
 
         target = data.get("target")
         cubes = data.get("cubes")
@@ -106,7 +139,8 @@ class CubeScene:
         target_index = CUBE_NAMES.index(target)
         active_indices = tuple(i for i, name in enumerate(CUBE_NAMES) if name in cubes)
         scene_options = dict(active_indices=active_indices, target_index=target_index,
-                             tray_center=tray_center, x_range=x_range, y_range=y_range)
+                             tray_center=tray_center, x_range=x_range, y_range=y_range,
+                             tcp_offset=tuple(tcp_offset))
         if isinstance(cubes, list):
             seed = data.get("seed", 42)
             if type(seed) is not int or seed < 0:

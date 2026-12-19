@@ -43,8 +43,13 @@ def main(argv=None):
         help="Collection task. Defaults to pick-and-place."
     )
     parser.add_argument("--scene", type=Path, help="JSON cube scene. Defaults to four randomized cubes.")
-    parser.add_argument("--target-position", nargs=2, type=float, metavar=("X", "Y"),
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--target-position", nargs=2, type=float, metavar=("X", "Y"),
                         help="Fixed target cube spawn coordinates in meters; other cubes use the scene settings.")
+    target.add_argument("--target-cell", nargs=2, type=int, metavar=("ROW", "COLUMN"),
+                        help="Uniformly sample the target in a one-based grid cell.")
+    parser.add_argument("--grid", type=Path, default=Path(__file__).resolve().parent.parent / "grid_spawns.json",
+                        help="Saved grid bounds for --target-cell.")
     parser.add_argument(
         "--distribution", choices=SPAWN_DISTRIBUTIONS, default=DEFAULT_SPAWN_DISTRIBUTION,
         help="Cube spawn distribution for randomized scenes (default: %(default)s).",
@@ -83,7 +88,10 @@ def main(argv=None):
         scene = CubeScene.from_file(args.scene) if args.scene else CubeScene()
         if args.target_position is not None:
             scene = scene.with_target_position(*args.target_position)
-    except (OSError, ValueError) as error:
+        elif args.target_cell is not None:
+            scene = scene.with_target_cell(args.grid, *args.target_cell)
+            scene.positions(scene.seed, distribution=args.distribution)
+    except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(f"Invalid scene: {error}")
 
     if args.convert:
