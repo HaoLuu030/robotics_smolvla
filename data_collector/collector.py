@@ -1,6 +1,8 @@
 """Collect recorded SO-101 pick-and-place episodes."""
 
 import argparse
+import json
+from itertools import cycle
 import os
 import subprocess
 import sys
@@ -15,6 +17,26 @@ from core.config import DEFAULT_TASK_NAME, GRIPPER_CLOSED
 from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
 from core.scene import CubeScene
 from data_collector.tasks.pick_and_place.task import Collector, TaskState
+
+
+def grid_scenes(scene, grid_path, distribution, rows=None):
+    with grid_path.open(encoding="utf-8") as stream:
+        grid = json.load(stream)
+    valid = []
+    for cell in sorted(grid["cells"], key=lambda cell: (cell["row"], cell["column"])):
+        row, column = cell["row"], cell["column"]
+        if rows is not None and not rows[0] <= row <= rows[1]:
+            continue
+        cell_scene = scene.with_target_cell(grid_path, row, column)
+        try:
+            cell_scene.positions(scene.seed, distribution=distribution)
+        except ValueError as error:
+            print(f"Skipping cell ({row}, {column}): {error}")
+            continue
+        valid.append((row, column, cell_scene))
+    if not valid:
+        raise ValueError("No grid cells have valid spawn clearance.")
+    return valid
 
 
 def finish_collection(staging, successful_count):
@@ -48,8 +70,12 @@ def main(argv=None):
                         help="Fixed target cube spawn coordinates in meters; other cubes use the scene settings.")
     target.add_argument("--target-cell", nargs=2, type=int, metavar=("ROW", "COLUMN"),
                         help="Uniformly sample the target in a one-based grid cell.")
+    target.add_argument("--cycle-grid", action="store_true",
+                        help="Cycle through valid grid cells with a new spawn seed each attempt.")
+    parser.add_argument("--grid-rows", nargs=2, type=int, metavar=("FIRST", "LAST"),
+                        help="Inclusive range of grid rows to cycle through.")
     parser.add_argument("--grid", type=Path, default=Path(__file__).resolve().parent.parent / "grid_spawns.json",
-                        help="Saved grid bounds for --target-cell.")
+                        help="Saved grid bounds for --target-cell or --cycle-grid.")
     parser.add_argument(
         "--distribution", choices=SPAWN_DISTRIBUTIONS, default=DEFAULT_SPAWN_DISTRIBUTION,
         help="Cube spawn distribution for randomized scenes (default: %(default)s).",
@@ -73,6 +99,8 @@ def main(argv=None):
         help="Attempt limit. Defaults to three per requested episode in a batch, or one for a bare run."
     )
     args = parser.parse_args(argv)
+    if args.grid_rows is not None and (not args.cycle_grid or not 1 <= args.grid_rows[0] <= args.grid_rows[1]):
+        parser.error("--grid-rows requires --cycle-grid and 1 <= FIRST <= LAST.")
     task_name = args.task_name.strip()
     if not task_name:
         parser.error("--task-name cannot be empty.")
@@ -86,11 +114,14 @@ def main(argv=None):
         parser.error("--max-attempts must be at least --episodes.")
     try:
         scene = CubeScene.from_file(args.scene) if args.scene else CubeScene()
+        cells = None
         if args.target_position is not None:
             scene = scene.with_target_position(*args.target_position)
         elif args.target_cell is not None:
             scene = scene.with_target_cell(args.grid, *args.target_cell)
             scene.positions(scene.seed, distribution=args.distribution)
+        elif args.cycle_grid:
+            cells = cycle(grid_scenes(scene, args.grid, args.distribution, args.grid_rows))
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(f"Invalid scene: {error}")
 
@@ -122,6 +153,14 @@ def main(argv=None):
         successful_episodes = []
         for attempt in range(1, max_attempts + 1):
             seed_offset = attempt - 1
+            if cells is not None:
+                row, column, collector.scene = next(cells)
+                print(f"Grid cell ({row}, {column})")
+                try:
+                    collector.scene.positions(scene.seed + seed_offset, distribution=args.distribution)
+                except ValueError as error:
+                    print(f"Skipping spawn: {error}")
+                    continue
             print(f"Attempt {attempt}/{max_attempts}. Successful placements: {len(successful_episodes)}/{episodes}")
             obs, _ = collector.initialize_episode(
                 simulator_seed=42 + seed_offset,

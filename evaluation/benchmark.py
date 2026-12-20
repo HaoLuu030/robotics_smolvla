@@ -35,23 +35,29 @@ def load_grid(path, rows=None, columns=None):
 
 
 def sample_trials(grid, spawns_per_cell, seed, robot_overlap):
-    """Sample once before loading any policy; reject only invalid initial placements."""
+    """Select well-spaced, collision-free spawns by greedy maximin sampling."""
     rng = np.random.default_rng(seed)
     trials, skipped = [], []
     for cell in grid["cells"]:
         row, column = cell["row"], cell["column"]
         lower = np.array([cell["x_range"][0], cell["y_range"][0]])
         upper = np.array([cell["x_range"][1], cell["y_range"][1]])
+        candidates = rng.uniform(lower, upper, size=(2000, 2))
+        candidates = np.array([xy for xy in candidates
+                               if has_cube_clearance(xy, [], box_center=grid["tray"])])
         positions = []
-        for _ in range(2000):
-            xy = rng.uniform(lower, upper)
-            if not has_cube_clearance(xy, [], box_center=grid["tray"]):
-                continue
+        # Start in random candidate order; subsequent choices maximize their
+        # distance to the nearest accepted spawn. Check robot overlap lazily.
+        candidates = rng.permutation(candidates)
+        distances = np.full(len(candidates), np.inf)
+        while len(positions) < spawns_per_cell and np.any(distances >= 0):
+            index = np.argmax(distances)
+            xy = candidates[index]
+            distances[index] = -np.inf
             if robot_overlap([*xy, CUBE_SIZE / 2]) is not None:
                 continue
             positions.append(xy.tolist())
-            if len(positions) == spawns_per_cell:
-                break
+            distances = np.minimum(distances, np.linalg.norm(candidates - xy, axis=1))
         if not positions:
             skipped.append({"row": row, "column": column,
                             "reason": "No collision-free spawn found in 2000 samples"})

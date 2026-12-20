@@ -423,7 +423,7 @@ A placement is confirmed when the cube is inside the tray, near its floor, and s
 
 ### Run a paired grid benchmark
 
-Compare checkpoints on the same stratified spawn positions, with two uniformly sampled spawns per valid cell:
+Compare checkpoints on the same stratified spawn positions, with two maximin-sampled spawns per valid cell:
 
 ```bash
 .venv/lerobot/bin/python -m evaluation.benchmark \
@@ -435,11 +435,13 @@ Compare checkpoints on the same stratified spawn positions, with two uniformly s
 
 The grid JSON supplies the target cube, tray position, and outer spawn bounds. The grid format currently omits TCP calibration, so benchmarks use the default offset in `core/config.py`. Single rollouts use their scene-specific calibration. Omit `--rows` and `--columns` to use the saved cells, or override either dimension to repartition the bounds. The benchmark checks tray clearance and robot overlap at home before loading the policies, then runs each checkpoint at the same fixed positions with the same simulator and policy seeds. Cells with no valid sampled position are listed in the manifest. `--spawn-seed` controls the shared sampling plan (default 100). The rollout options `--max-steps`, `--success-hold-steps`, and `--require-home` apply to all checkpoints.
 
+Maximin sampling generates 2,000 uniform random candidates per cell and filters them by tray clearance. It selects a random collision-free starting position, then repeatedly selects the collision-free candidate farthest from its nearest previously selected position in that cell. This improves spatial coverage and reduces clustering. Robot overlap is checked before accepting each selected candidate. Set `--spawns-per-cell 10` for ten positions per valid cell (140 trials per checkpoint on the saved grid if 14 cells are valid). Identical grid settings and spawn seeds reproduce the sampling plan when robot overlap checks are identical.
+
 Use `--ema-alpha` to apply the same smoothing strength to all checkpoints in a benchmark. To compare smoothing strengths, run separate benchmarks with identical seeds and grid settings. Use a fresh output directory for each benchmark. `manifest.json` records the shared trial plan, skipped cells, and EMA alpha, `trials.csv` records individual outcomes and joint velocity/acceleration RMS, and `summary.csv` aggregates success rates by checkpoint and cell along with successful-trial mean duration and arm acceleration RMS. Rollouts record the executed joint commands, measured joint states, and camera frames. Arm smoothness aggregates the five arm joints, excluding the gripper. Compare the summary after all checkpoints have completed their planned trials.
 
 ### Recorded evaluation results
 
-The local `outputs/benchmark/15k-vs-20k/summary.csv` records the following comparison on the same 28 starting positions across 14 valid grid cells. The 900-step limit was used, with 10 consecutive successful placement steps and optional homing disabled.
+The local `outputs/benchmark/15k-vs-20k/summary.csv` records the following comparison on the same 28 starting positions across 14 valid grid cells, using the previous uniform random sampler. The 900-step limit was used, with 10 consecutive successful placement steps and optional homing disabled.
 
 | Checkpoint | Successful trials | Success rate | Mean successful duration |
 |---|---:|---:|---:|
