@@ -9,7 +9,7 @@ The workflow is to preview and save a tabletop layout, collect single-pick-and-p
 1. [Preview and save a scene](#1-preview-and-save-a-scene), including cube spawn bounds, tray position and gripper TCP calibration.
 2. [Collect expert demonstrations](#2-collect-your-first-dataset) and export successful episodes to LeRobot v3.0.
 3. [Fine-tune SmolVLA](#3-fine-tune-smolvla) or resume from a saved training checkpoint.
-4. [Evaluate the policy](#4-run-a-single-smolvla-rollout) with individual rollouts and paired grid benchmarks.
+4. [Evaluate your policy](#4-evaluate-your-policy) with individual rollouts and paired grid benchmarks.
 
 ## Setup
 
@@ -184,7 +184,7 @@ Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot
 
 ### Fine-tune your first SmolVLA policy
 
-This project uses LeRobot’s training modules, so the training workflow is much the same as in LeRobot. The launcher loads the pretrained SmolVLA model and maps the `front` and `wrist` cameras to its inputs.
+Fine-tune SmolVLA on your demonstrations so it can learn to pick up the cube and place it in the tray. The launcher uses LeRobot’s training modules, loads the pretrained SmolVLA model and maps the `front` and `wrist` cameras to its inputs.
 
 Replace `data/14_12_2026_20ep` with your batch folder or the path to your LeRobot export. Choose a new output directory:
 
@@ -197,7 +197,9 @@ Training uses CUDA by default. LeRobot saves a checkpoint every 1,000 steps and 
 
 ### Resume training from a checkpoint
 
-To continue an interrupted run, point `--config_path` to the latest checkpoint’s `train_config.json`:
+If training stops early, resume from a checkpoint to keep the progress you saved. For example, if a 20,000-step run stops at step 12,400, you can pick up from the checkpoint at step 12,000.
+
+Point `--config_path` to the latest checkpoint’s `train_config.json`:
 
 ```bash
 .venv/so101-lerobot/bin/python -m lerobot_tools.resume_smolvla \
@@ -205,11 +207,13 @@ To continue an interrupted run, point `--config_path` to the latest checkpoint�
   --resume=true
 ```
 
-LeRobot restores the training state and continues toward the original step limit. To extend the run, set `--steps` to the new total.
+LeRobot restores the model, optimizer and learning rate schedule. To extend the run, set `--steps` to the new total.
 
-#### Resume training with learning rate warmup
+### Resume training with learning rate warmup
 
-Use the project’s `resume_cosine` scheduler to warm up the learning rate again. Starting from the 20,000-step checkpoint, this example raises the learning rate to its peak over 2,000 steps, then gradually lowers it along a cosine curve until step 30,000:
+If you extend a completed run, the learning rate may already be low enough that each update changes the policy very little. Warmup lets you increase the size of those updates gradually so you can continue fine-tuning without a sudden jump in the learning rate.
+
+The project’s `resume_cosine` scheduler raises the learning rate to its peak over 2,000 steps, then gradually lowers it along a cosine curve. This example starts at step 20,000 and ends at step 30,000:
 
 ```bash
 .venv/so101-lerobot/bin/python -m lerobot_tools.resume_smolvla \
@@ -225,93 +229,31 @@ Set `--scheduler.resume_step` to the checkpoint step where the warmup begins. Se
 
 If training is interrupted again, point `--config_path` to the latest checkpoint and keep the original scheduler settings so the warmup stays anchored to step 20,000.
 
-## 4. Run a single SmolVLA rollout
+## 4. Evaluate your policy
 
-### Preview and save a spawn grid
+### Run a single rollout
 
-Use `--grid ROWS COLUMNS` to divide the spawn area into cells. Rows divide Y and columns divide X. Run these commands from the project root with `so101-isaac` active. Close Isaac Sim before saving.
-
-```bash
-python scripts/scene.py view --task single-pick-and-place --grid 4 6
-python scripts/scene.py save --task single-pick-and-place --grid 4 6
-```
-
-The scene stores only the dimensions in `spawn_grid`. The 24 cells follow the current spawn bounds. To inspect the saved grid, use `--grid` without dimensions.
-
-```bash
-python scripts/scene.py view --task single-pick-and-place --grid
-```
-
-To remove it, run `python scripts/scene.py save --task single-pick-and-place --clear-grid`.
-
-For grid-based collection and evaluation, `--grid PATH` overrides the embedded grid. If neither is supplied, the commands use `grid_spawns.json`.
-
-### Evaluate a checkpoint
-
-Use the `.venv/so101-lerobot` environment with the SmolVLA extra installed. It inherits the Isaac Sim dependencies from the Conda environment used to create it.
-
-To evaluate the original pretrained SmolVLA weights before fine-tuning, run:
-
-```bash
-.venv/so101-lerobot/bin/python -m evaluation.rollout lerobot/smolvla_base \
-    --task single-pick-and-place \
-    --target-position 0.26 -0.0953 \
-    --task-description "Pick up the red cube and place it in the box" \
-    --record-dir outputs/rollouts/smolvla-base/episodes
-```
-
-The base model is downloaded from Hugging Face on first use, along with its original normalization statistics. The simulator provides the front and wrist images; SmolVLA supports missing camera inputs. Zero-shot performance will depend on how closely the simulation matches the model's pretraining data.
-
-To evaluate a fine-tuned checkpoint, run:
+Watch your policy in action as the robot tries to pick up the cube and place it in the box.
 
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.rollout \
-    outputs/train/so101-smoke/checkpoints/last/pretrained_model \
-    --task single-pick-and-place \
-    --task-description "Pick up the red cube and place it in the box" \
-    --record-dir outputs/rollouts/so101-smoke/episodes
+  outputs/train/so101/checkpoints/last/pretrained_model
 ```
 
-Replace the checkpoint path and task instruction with those used for your training run. The rollout loads the checkpoint's saved preprocessing and postprocessing pipelines and uses the front and wrist camera frames and six measured joint values to predict absolute joint targets. It uses the same home-before-spawn initialization as expert collection, then runs the policy at 30 simulation steps per second.
+This command loads your latest checkpoint and runs one episode in Isaac Sim using the saved scene. If you trained the policy in a different directory, replace the checkpoint path with yours.
 
-- **`--max-steps 900`** sets the default 30-second simulation-time limit.
-- **`--ema-alpha 0.7`** smooths the five arm joint commands using an exponential moving average. The default `1.0` disables smoothing. The gripper command and first arm command of each episode pass through without smoothing.
-- **`--target-position X Y`** fixes the target cube's spawn position in meters.
-- **`--spawn-seed`** overrides the scene seed for randomized cube placement. **`--policy-seed`** controls policy sampling. The robot resets directly to `HOME_JOINTS` without joint noise.
-- **`--distribution uniform`** selects uniform sampling for randomized rollout scenes. Normal sampling is the default.
-- **`--require-home`** also requires the arm to return to its home configuration before reporting success.
-- **`--record-dir`** saves the raw rollout, including failures. Omitting it runs evaluation without saving frames.
+### Run a benchmark
 
-A placement is confirmed when the cube is inside the tray, near its floor, and separated from the gripper for ten consecutive control steps. Use `--success-hold-steps` to adjust that interval. The command prints the placement result, whether the arm returned home, the number of executed steps, and any failure reason. Each trial uses the saved scene directly without creating a LeRobot dataset.
-
-### Run a paired grid benchmark
-
-Compare checkpoints on the same stratified spawn positions, with two maximin-sampled spawns per valid cell:
+The benchmark runs multiple rollouts across the saved spawn grid and reports overall and per-cell success rates in `summary.csv`. Setting `--spawns-per-cell 10` runs one rollout at each of 10 different cube starting positions per valid cell, giving you broader coverage than the default of 2.
 
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.benchmark \
-    outputs/train/so101_50_ep_uniform/checkpoints/015000/pretrained_model \
-    outputs/train/so101_50_ep_uniform/checkpoints/020000/pretrained_model \
-    --grid grid_spawns.json --rows 5 --columns 3 --spawns-per-cell 2 \
-    --output-dir outputs/benchmark/15k-vs-20k
+  outputs/train/so101/checkpoints/last/pretrained_model \
+  --spawns-per-cell 10 \
+  --output-dir outputs/benchmark/so101
 ```
 
-The grid JSON supplies the target cube, tray position, and outer spawn bounds. The grid format currently omits TCP calibration, so benchmarks use the default offset in `core/config.py`. Single rollouts use their scene-specific calibration. Omit `--rows` and `--columns` to use the saved cells, or override either dimension to repartition the bounds. The benchmark checks tray clearance and robot overlap at home before loading the policies, then runs each checkpoint at the same fixed positions with the same policy seed. Cells with no valid sampled position are listed in the manifest. `--spawn-seed` controls the shared sampling plan (default 100). The rollout options `--max-steps`, `--success-hold-steps`, and `--require-home` apply to all checkpoints.
-
-Maximin sampling generates 2,000 uniform random candidates per cell and filters them by tray clearance. It selects a random collision-free starting position, then repeatedly selects the collision-free candidate farthest from its nearest previously selected position in that cell. This improves spatial coverage and reduces clustering. Robot overlap is checked before accepting each selected candidate. Set `--spawns-per-cell 10` for ten positions per valid cell (140 trials per checkpoint on the saved grid if 14 cells are valid). Identical grid settings and spawn seeds reproduce the sampling plan when robot overlap checks are identical.
-
-Use `--ema-alpha` to apply the same smoothing strength to all checkpoints in a benchmark. To compare smoothing strengths, run separate benchmarks with identical seeds and grid settings. Use a fresh output directory for each benchmark. `manifest.json` records the shared trial plan, skipped cells, and EMA alpha, `trials.csv` records individual outcomes and joint velocity/acceleration RMS, and `summary.csv` aggregates success rates by checkpoint and cell along with successful-trial mean duration and arm acceleration RMS. Rollouts record the executed joint commands, measured joint states, and camera frames. Arm smoothness aggregates the five arm joints, excluding the gripper. Compare the summary after all checkpoints have completed their planned trials.
-
-### Recorded evaluation results
-
-The local `outputs/benchmark/15k-vs-20k/summary.csv` records the following comparison on the same 28 starting positions across 14 valid grid cells, using the previous uniform random sampler. The 900-step limit was used, with 10 consecutive successful placement steps and optional homing disabled.
-
-| Checkpoint | Successful trials | Success rate | Mean successful duration |
-|---|---:|---:|---:|
-| 15,000 | 23/28 | 82.1% | 17.23 s |
-| 20,000 | 20/28 | 71.4% | 16.00 s |
-
-The final 70,820-step checkpoint also has a recorded successful single rollout at X `0.2461`, Y `0.0148` in 475 control steps (15.83 s). These results describe the saved local runs. A paired benchmark of the final checkpoint under the current scene and calibration remains pending. Generated training and evaluation outputs are local artifacts excluded from Git.
+Use a new output directory for each run. For a fair comparison, pass all checkpoint paths to the same command, separated by spaces. Each checkpoint then gets the same starting positions, policy seed, step limit, and success criteria.
 
 ## Optional Hugging Face upload
 
