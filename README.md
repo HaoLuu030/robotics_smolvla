@@ -6,7 +6,7 @@ The workflow is to preview and save a tabletop layout, collect single-pick-and-p
 
 ## Workflow
 
-1. [Preview and save a scene](#1-preview-and-save-a-scene), including cube spawn bounds, tray position and gripper TCP calibration.
+1. [Preview and save a scene](#1-preview-and-save-a-scene), including cube spawn bounds, tray position, and gripper TCP calibration.
 2. [Collect expert demonstrations](#2-collect-your-first-dataset) and export successful episodes to LeRobot v3.0.
 3. [Fine-tune SmolVLA](#3-fine-tune-smolvla) or resume from a saved training checkpoint.
 4. [Evaluate your policy](#4-evaluate-your-policy) with individual rollouts and paired grid benchmarks.
@@ -17,14 +17,14 @@ The project uses two Python environments. Set up `so101-isaac` first. If you onl
 
 | Environment | Use it for | How to run commands |
 |---|---|---|
-| `so101-isaac` | Scene setup, simulation and data collection | Activate the Conda environment and run `python` |
-| `so101-lerobot` | Dataset export, SmolVLA training and evaluation | Run `.venv/so101-lerobot/bin/python` from the project root |
+| `so101-isaac` | Scene setup, simulation, and data collection | Activate the Conda environment and run `python` |
+| `so101-lerobot` | Dataset export, SmolVLA training, and evaluation | Run `.venv/so101-lerobot/bin/python` from the project root |
 
 ### 1. Install prerequisites and clone the repository
 
 On Ubuntu, you’ll need a compatible NVIDIA GPU and driver, enough disk space for Isaac Sim and its dependencies, and Conda available in your shell. The installer creates the environment under `$HOME/miniconda3/envs`.
 
-Install Git, Git LFS and the required system libraries, then clone the repository with its submodules.
+Install Git, Git LFS, and the required system libraries, then clone the repository with its submodules.
 
 ```bash
 sudo apt-get update
@@ -103,7 +103,7 @@ Once you’re happy with the preview, replace `view` with `save` and repeat the 
 python scripts/scene.py save --task single-pick-and-place --target green
 ```
 
-- `--task single-pick-and-place` saves the layout and task settings to `scenes/single-pick-and-place.json`. The collector, rollout, and grid spawner use this file by default.
+- `--task single-pick-and-place` saves the layout and task settings to `scenes/single-pick-and-place.json`. The collector, rollout, and benchmark use this file by default.
 - `--target green` selects green as the only cube to spawn and pick.
 
 To start fresh, add `--scene scenes/template.json` to the task command. With `--task`, the save destination is still the named task scene. Use `--output PATH` to save a separate copy. Run `python scripts/scene.py save` without a task or input path to update the template.
@@ -119,6 +119,8 @@ python scripts/scene.py save --task single-pick-and-place --target red
 ```
 
 Then collect 50 successful episodes using the settings in `scenes/single-pick-and-place.json`.
+
+If you stopped after setup step 2, omit `--convert` and remove the trailing `\` from the `--task-description` line. To export the recordings to LeRobot, complete setup step 3 and keep `--convert`.
 
 ```bash
 python -m data_collector.collector --task single-pick-and-place --episodes 50 \
@@ -184,7 +186,7 @@ Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot
 
 ### Fine-tune your first SmolVLA policy
 
-Fine-tune SmolVLA on your demonstrations so it can learn to pick up the cube and place it in the tray. The launcher uses LeRobot’s training modules, loads the pretrained SmolVLA model and maps the `front` and `wrist` cameras to its inputs.
+Fine-tune SmolVLA on your demonstrations so it can learn to pick up the cube and place it in the tray. The launcher uses LeRobot’s training modules, loads the pretrained SmolVLA model, and maps the `front` and `wrist` cameras to its inputs.
 
 Replace `data/14_12_2026_20ep` with your batch folder or the path to your LeRobot export. Choose a new output directory:
 
@@ -207,7 +209,7 @@ Point `--config_path` to the latest checkpoint’s `train_config.json`:
   --resume=true
 ```
 
-LeRobot restores the model, optimizer and learning rate schedule. To extend the run, set `--steps` to the new total.
+LeRobot restores the model, optimizer, and learning rate schedule. To extend the run, set `--steps` to the new total.
 
 ### Resume training with learning rate warmup
 
@@ -235,20 +237,26 @@ If training is interrupted again, point `--config_path` to the latest checkpoint
 
 Watch your policy in action as the robot tries to pick up the cube and place it in the box.
 
+For both evaluation commands, use the same `--task-description` you used when collecting the training data.
+
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.rollout \
-  outputs/train/so101/checkpoints/last/pretrained_model
+  outputs/train/so101/checkpoints/last/pretrained_model \
+  --task-description "Pick up the red cube and place it in the tray."
 ```
 
 This command loads your latest checkpoint and runs one episode in Isaac Sim using the saved scene. If you trained the policy in a different directory, replace the checkpoint path with yours.
 
 ### Run a benchmark
 
+The benchmark reads the grid from the saved task scene. Use `--grid ROWS COLUMNS` with `python scripts/scene.py view --task single-pick-and-place` to preview the grid. Replace `view` with `save` to save those dimensions in the scene.
+
 The benchmark runs multiple rollouts across the saved spawn grid and reports overall and per-cell success rates in `summary.csv`. Setting `--spawns-per-cell 10` runs one rollout at each of 10 different cube starting positions per valid cell, giving you broader coverage than the default of 2.
 
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.benchmark \
   outputs/train/so101/checkpoints/last/pretrained_model \
+  --task-description "Pick up the red cube and place it in the tray." \
   --spawns-per-cell 10 \
   --output-dir outputs/benchmark/so101
 ```
@@ -267,44 +275,42 @@ To publish a formatted batch as a **new private dataset**, sign in with a write 
 
 Appending to an existing LeRobot dataset requires merging the episode indices, files, and metadata. A direct folder upload to an existing dataset can overwrite files because each local export starts at episode index zero. The current [upload script](lerobot_tools/upload_dataset.py) targets the earlier dataset layout and has no batch-append command.
 
-## Project Structure
+## Project structure
 
 ```text
 robotics_smolvla/
 ├── core/
-│   ├── config.py          # Shared robot and workspace settings
-│   ├── simulator.py       # Isaac Sim wrapper
-│   ├── scene.py           # Scene configuration and cube positions
-│   ├── randomizer.py      # Cube placement and clearance checks
-│   ├── episode.py         # Home-before-spawn initialization
-│   ├── motion.py          # Shared homing and settling routines
-│   └── recorder.py        # Raw episode recording
+│   ├── config.py                   # Shared robot and workspace settings
+│   ├── simulator.py                # Isaac Sim wrapper
+│   ├── scene.py                    # Scene configuration and cube positions
+│   ├── randomizer.py               # Cube placement and clearance checks
+│   ├── episode.py                  # Home-before-spawn initialization
+│   ├── motion.py                   # Shared homing and settling routines
+│   └── recorder.py                 # Raw episode recording
 ├── data_collector/
-│   ├── collector.py       # Collection CLI and batch loop
-│   └── controller.py      # Scripted expert IK controller
+│   ├── collector.py                # Collection CLI and batch loop
+│   └── controller.py               # Scripted expert IK controller
 ├── scenes/
-│   ├── template.json           # Reusable tabletop layout
-│   └── single-pick-and-place.json # Saved task scene
+│   ├── template.json               # Reusable tabletop layout
+│   └── single-pick-and-place.json  # Saved task scene
 ├── tasks/
-│   ├── registry.py        # Shared task selection
-│   └── single_pick_and_place/ # Task settings and collector implementation
+│   ├── registry.py                 # Shared task selection
+│   └── single_pick_and_place/      # Task settings and collector implementation
 ├── scripts/
-│   ├── scene.py         # Preview and save scene layouts
-│   ├── grid_spawner.py       # Preview and save evaluation grid bounds
-│   └── append_episodes.py     # Append successful raw recordings to a batch
+│   ├── scene.py                    # Preview and save scene layouts and evaluation grids
+│   └── append_episodes.py          # Append successful raw recordings to a batch
 ├── lerobot_tools/
-│   ├── convert_to_lerobot.py  # Export a raw batch to LeRobot
-│   ├── validate_lerobot.py    # Inspect the legacy local LeRobot dataset
-│   ├── upload_dataset.py      # Upload a legacy dataset to the Hub
-│   ├── train_smolvla.py       # Fine-tune SmolVLA locally
-│   ├── resume_smolvla.py      # Resume training with a custom LR schedule
-│   └── inference.py          # Load a checkpoint and generate actions
+│   ├── convert_to_lerobot.py       # Export a raw batch to LeRobot
+│   ├── validate_lerobot.py         # Inspect the legacy local LeRobot dataset
+│   ├── upload_dataset.py           # Upload a legacy dataset to the Hub
+│   ├── train_smolvla.py            # Fine-tune SmolVLA locally
+│   ├── resume_smolvla.py           # Resume training with a custom LR schedule
+│   └── inference.py                # Load a checkpoint and generate actions
 ├── evaluation/
-│   ├── rollout.py            # Single-episode policy evaluation
-│   └── benchmark.py          # Paired stratified checkpoint evaluation
-├── grid_spawns.json           # Saved evaluation grid
-├── spawn_sampling.txt         # Sampling distribution notes
-├── so101-tabletop-isaac/    # Git submodule
+│   ├── rollout.py                  # Single-episode policy evaluation
+│   └── benchmark.py                # Paired stratified checkpoint evaluation
+├── spawn_sampling.txt              # Sampling distribution notes
+├── so101-tabletop-isaac/           # Git submodule
 ├── environment.yml
 ├── requirements.txt
 ├── requirements.snapshot.txt
@@ -314,7 +320,7 @@ robotics_smolvla/
 └── README.md
 ```
 
-## Reference Environment
+## Reference environment
 
 | Component | Version |
 |---|---|
@@ -330,7 +336,7 @@ robotics_smolvla/
 
 Ubuntu 24.04 LTS is recommended for new installations. The reference configuration describes the original development machine, not a universal minimum hardware requirement.
 
-## Simulation Dependency
+## Simulation dependency
 
 The project uses the following external simulation repository as a Git submodule:
 
@@ -348,18 +354,18 @@ If the repository was cloned without its submodules, initialize them using:
 git submodule update --init --recursive
 ```
 
-## Dependency Management
+## Dependency management
 
 - `environment.yml`: Python runtime and Conda configuration.
 - `requirements.txt`: Direct Python dependencies and upstream requirements.
 - `requirements.snapshot.txt`: Reference snapshot of installed Python packages.
 - `install.sh`: Automated installation procedure.
 - `.gitmodules`: External source code dependencies.
-- `.gitignore`: Excludes installed environments, caches and generated files.
+- `.gitignore`: Excludes installed environments, caches, and generated files.
 
 Installed dependencies and generated datasets are not stored in Git.
 
-## Development Roadmap
+## Development roadmap
 
 - [x] Set up Isaac Sim.
 - [x] Integrate SO101 tabletop simulation.
