@@ -1,7 +1,6 @@
 """Collect recorded SO-101 single-pick-and-place episodes."""
 
 import argparse
-import json
 from itertools import cycle
 import os
 import subprocess
@@ -19,14 +18,13 @@ from tasks.registry import DEFAULT_TASK, TASKS
 
 
 def grid_scenes(scene, grid_path, distribution, rows=None):
-    with grid_path.open(encoding="utf-8") as stream:
-        grid = json.load(stream)
+    grid = scene.load_grid(grid_path)
     valid = []
     for cell in sorted(grid["cells"], key=lambda cell: (cell["row"], cell["column"])):
         row, column = cell["row"], cell["column"]
         if rows is not None and not rows[0] <= row <= rows[1]:
             continue
-        cell_scene = scene.with_target_cell(grid_path, row, column)
+        cell_scene = scene.with_grid_cell(grid, row, column)
         try:
             cell_scene.positions(scene.seed, distribution=distribution)
         except ValueError as error:
@@ -73,8 +71,8 @@ def main(argv=None):
                         help="Cycle through valid grid cells with a new spawn seed each attempt.")
     parser.add_argument("--grid-rows", nargs=2, type=int, metavar=("FIRST", "LAST"),
                         help="Inclusive range of grid rows to cycle through.")
-    parser.add_argument("--grid", type=Path, default=Path(__file__).resolve().parent.parent / "grid_spawns.json",
-                        help="Saved grid bounds for --target-cell or --cycle-grid.")
+    parser.add_argument("--grid", type=Path,
+                        help="Override the scene grid for --target-cell or --cycle-grid.")
     parser.add_argument(
         "--distribution", choices=SPAWN_DISTRIBUTIONS, default=DEFAULT_SPAWN_DISTRIBUTION,
         help="Cube spawn distribution for randomized scenes (default: %(default)s).",

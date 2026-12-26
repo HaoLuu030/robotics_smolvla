@@ -1,6 +1,7 @@
 """View or save the tabletop scene in Isaac Sim."""
 
 import argparse
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -137,7 +138,7 @@ def save_scene(path, data):
 def main():
     argv = sys.argv[1:]
     if not argv or argv[0] in {
-        "--tray", "--cube", "--cubes", "--task", "--task-file", "--target", "--tcp", "--scene",
+        "--tray", "--cube", "--cubes", "--task", "--task-file", "--target", "--tcp", "--scene", "--grid",
         "--cube-spawn-x", "--cube-spawn-y", "--x-range", "--y-range",
     }:
         argv = ["view", *argv]
@@ -176,6 +177,8 @@ def main():
         if registered is not None:
             task_cli.add_arguments(command, environment)
         if mode == "view":
+            command.add_argument("--grid", nargs="*", type=int, metavar="SIZE",
+                                 help="Show the saved grid or preview ROWS COLUMNS (Y X)")
             command.add_argument("--tcp", nargs="*", metavar="VALUE", type=float,
                                  help="Show the saved TCP or preview an X Y Z offset (meters)")
             for axis in ("x", "y"):
@@ -183,6 +186,10 @@ def main():
                                      nargs="*", metavar="VALUE", type=float,
                                      help=f"Show both bounds or preview {axis.upper()} MIN MAX (meters)")
         else:
+            grid_options = command.add_mutually_exclusive_group()
+            grid_options.add_argument("--grid", nargs=2, type=int, metavar=("ROWS", "COLUMNS"),
+                                      help="Save the grid dimensions along Y and X")
+            grid_options.add_argument("--clear-grid", action="store_true", help="Remove the saved grid")
             command.add_argument("--tcp", nargs=3, metavar=("X", "Y", "Z"), type=float,
                                  help="TCP offset relative to the gripper frame (meters)")
             for axis in ("x", "y"):
@@ -193,6 +200,8 @@ def main():
                                  help="Write to this path instead of the task scene or input scene")
 
     args = parser.parse_args(argv)
+    if args.grid and (len(args.grid) != 2 or any(size < 1 for size in args.grid)):
+        parser.error("--grid requires two positive integers (ROWS COLUMNS).")
     if args.tcp and len(args.tcp) != 3:
         parser.error("--tcp requires X Y Z or no coordinates in view mode.")
     overrides = {"x": args.cube_spawn_x, "y": args.cube_spawn_y}
@@ -238,7 +247,19 @@ def main():
                 raise ValueError("--cube requires a single-pick-and-place task with exactly one cube.")
             data["cubes"] = {task.objects[0]: args.cube}
             data.pop("seed", None)
+        if args.grid:
+            data["spawn_grid"] = dict(zip(("rows", "columns"), args.grid))
+        elif args.mode == "save" and args.clear_grid:
+            data.pop("spawn_grid", None)
+        elif (args.mode == "save" and registered is not None and args.output is None
+              and path == DEFAULT_SCENE_PATH and "spawn_grid" not in data and registered.scene_path.exists()):
+            # A task save starts with the generic layout, but retains the task's grid.
+            previous = json.loads(registered.scene_path.read_text(encoding="utf-8"))
+            if "spawn_grid" in previous:
+                data["spawn_grid"] = previous["spawn_grid"]
         scene = CubeScene.from_data(data)
+        if args.grid == [] and scene.spawn_grid is None:
+            parser.error("No saved grid. Use --grid ROWS COLUMNS to preview one.")
         positions = scene.positions(scene.seed)
         if args.mode == "save":
             output = args.output or (registered.scene_path if registered else path)
@@ -256,9 +277,19 @@ def main():
             return
     except (OSError, ValueError) as error:
         parser.error(f"Invalid scene: {error}")
-    view_scene(scene, positions, show_tcp=args.tcp is not None,
-               show_tray=args.tray is not None,
-               show_spawn_bounds=any(v is not None for v in overrides.values()))
+    task_preview = scene.task is not None
+    draw_overlay = None
+    overlay_labels = ()
+    if args.grid is not None:
+        from scripts.grid_spawner import draw_grid
+
+        grid = scene.load_grid()
+        draw_overlay = partial(draw_grid, grid=grid)
+        overlay_labels = (f"{grid['rows']} × {grid['columns']} grid: {len(grid['cells'])} cells",)
+    view_scene(scene, positions, show_tcp=task_preview or args.tcp is not None,
+               show_tray=task_preview or args.tray is not None,
+               show_spawn_bounds=task_preview or args.grid is not None or any(v is not None for v in overrides.values()),
+               draw_overlay=draw_overlay, overlay_labels=overlay_labels)
 
 
 if __name__ == "__main__":

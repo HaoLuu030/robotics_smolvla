@@ -12,6 +12,38 @@ from .randomizer import DEFAULT_SPAWN_DISTRIBUTION, has_cube_clearance, sample_c
 from .config import CUBE_NAMES, TARGET_CUBE_INDEX
 
 DEFAULT_SCENE_PATH = Path(__file__).resolve().with_suffix(".json")
+DEFAULT_GRID_PATH = DEFAULT_SCENE_PATH.parent.parent / "grid_spawns.json"
+
+
+def parse_spawn_grid(data):
+    if (not isinstance(data, dict) or set(data) != {"rows", "columns"}
+            or any(type(value) is not int or value < 1 for value in data.values())):
+        raise ValueError("spawn_grid requires positive integer rows and columns.")
+    return data["rows"], data["columns"]
+
+
+def make_grid(scene, rows, columns):
+    x_edges = np.linspace(*scene.x_range, columns + 1).tolist()
+    y_edges = np.linspace(*scene.y_range, rows + 1).tolist()
+    cells = []
+    for row in range(rows):
+        for column in range(columns):
+            cells.append({
+                "row": row + 1,
+                "column": column + 1,
+                "x_range": x_edges[column:column + 2],
+                "y_range": y_edges[row:row + 2],
+            })
+
+    return {
+        "target": scene.task.objects[0] if scene.task is not None else None,
+        "tray": list(scene.tray_center),
+        "x_edges": x_edges,
+        "y_edges": y_edges,
+        "rows": rows,
+        "columns": columns,
+        "cells": cells,
+    }
 
 
 def parse_range(values, axis):
@@ -79,6 +111,7 @@ class CubeScene:
     target_position: tuple[float, float, float] | None = None
     tcp_offset: tuple[float, float, float] = TCP_OFFSET
 
+    spawn_grid: tuple[int, int] | None = None
     target_cell_bounds: tuple[tuple[float, float], tuple[float, float]] | None = None
 
     def __post_init__(self):
@@ -92,10 +125,17 @@ class CubeScene:
             raise ValueError("A single target requires a single-pick-and-place task with exactly one cube.")
         return CUBE_NAMES.index(self.task.objects[0])
 
+    def load_grid(self, grid_path=None):
+        if grid_path is None and self.spawn_grid is not None:
+            return make_grid(self, *self.spawn_grid)
+        with (grid_path or DEFAULT_GRID_PATH).open(encoding="utf-8") as stream:
+            return json.load(stream)
+
     def with_target_cell(self, grid_path, row, column):
+        return self.with_grid_cell(self.load_grid(grid_path), row, column)
+
+    def with_grid_cell(self, grid, row, column):
         _ = self.target_index
-        with grid_path.open(encoding="utf-8") as stream:
-            grid = json.load(stream)
         cell = next((cell for cell in grid["cells"]
                      if cell["row"] == row and cell["column"] == column), None)
         if cell is None:
@@ -166,9 +206,9 @@ class CubeScene:
 
     @classmethod
     def from_data(cls, data):
-        fields = {"target", "task", "cubes", "seed", "tray", "spawn_bounds", "tcp_offset"}
+        fields = {"target", "task", "cubes", "seed", "tray", "spawn_bounds", "spawn_grid", "tcp_offset"}
         if not isinstance(data, dict) or set(data) - fields:
-            raise ValueError("A scene needs cubes and may include task, seed, tray, spawn_bounds, and tcp_offset.")
+            raise ValueError("A scene needs cubes and may include task, seed, tray, spawn_bounds, spawn_grid, and tcp_offset.")
 
         # Older scenes may contain a legacy target-only limit. All cubes now share X and Y.
         bounds = data.get("spawn_bounds", {})
@@ -196,7 +236,8 @@ class CubeScene:
             raise ValueError("Each cube may only be listed once.")
         task = SceneTask.from_scene(data, cubes)
         active_indices = tuple(i for i, name in enumerate(CUBE_NAMES) if name in cubes)
-        scene_options = dict(active_indices=active_indices, task=task,
+        spawn_grid = parse_spawn_grid(data["spawn_grid"]) if "spawn_grid" in data else None
+        scene_options = dict(active_indices=active_indices, task=task, spawn_grid=spawn_grid,
                              tray_center=tray_center, x_range=x_range, y_range=y_range,
                              tcp_offset=tuple(tcp_offset))
         if isinstance(cubes, list):

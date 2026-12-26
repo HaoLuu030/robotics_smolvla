@@ -11,24 +11,31 @@ import numpy as np
 from core.config import CUBE_SIZE, DEFAULT_TASK_NAME, HOME_JOINTS
 from core.motion import move_to_joint_configuration
 from core.randomizer import has_cube_clearance
-from core.scene import CubeScene
+from core.scene import DEFAULT_GRID_PATH, DEFAULT_SCENE_PATH, CubeScene, make_grid
 from evaluation.rollout import ema_alpha_value, nonnegative_int, positive_int, run_rollout
 from lerobot_tools.inference import SmolVLAInference, resolve_checkpoint
-from scripts.grid_spawner import make_grid
+from tasks.registry import DEFAULT_TASK, TASKS
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
 JOINT_NAMES = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")
 
 
-def load_grid(path, rows=None, columns=None):
-    grid = json.loads(path.read_text())
-    scene = CubeScene.from_data({
-        "target": grid["target"],
-        "cubes": [grid["target"]],
-        "tray": grid["tray"],
-        "spawn_bounds": {"x": [grid["x_edges"][0], grid["x_edges"][-1]],
-                         "y": [grid["y_edges"][0], grid["y_edges"][-1]]},
-    })
+def load_grid(path, rows=None, columns=None, *, scene_path=None, task_name=DEFAULT_TASK):
+    if path is None:
+        task = TASKS[task_name]
+        scene = task.load_scene(scene_path or task.default_scene(DEFAULT_SCENE_PATH))
+        if scene.spawn_grid is None:
+            path = DEFAULT_GRID_PATH
+        else:
+            grid = scene.load_grid()
+    if path is not None:
+        grid = json.loads(path.read_text())
+        scene = CubeScene.from_data({
+            "target": grid["target"],
+            "cubes": [grid["target"]],
+            "tray": grid["tray"],
+            "spawn_bounds": {"x": [grid["x_edges"][0], grid["x_edges"][-1]],
+                             "y": [grid["y_edges"][0], grid["y_edges"][-1]]},
+        })
     if rows is not None or columns is not None:
         grid = make_grid(scene, rows or grid["rows"], columns or grid["columns"])
     return scene, grid
@@ -127,7 +134,9 @@ def write_results(output, results):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoints", nargs="+", help="Checkpoint or pretrained_model directories")
-    parser.add_argument("--grid", type=Path, default=PROJECT_ROOT / "grid_spawns.json")
+    parser.add_argument("--task", choices=TASKS, default=DEFAULT_TASK)
+    parser.add_argument("--scene", type=Path, help="Use the grid embedded in this scene")
+    parser.add_argument("--grid", type=Path, help="Override the scene with a standalone grid")
     parser.add_argument("--rows", type=positive_int, help="Override grid rows along Y")
     parser.add_argument("--columns", type=positive_int, help="Override grid columns along X")
     parser.add_argument("--spawns-per-cell", type=positive_int, default=2)
@@ -146,7 +155,7 @@ def main(argv=None):
                         help="Skip saving camera frames while retaining rollout data and metrics")
     args = parser.parse_args(argv)
     try:
-        scene, grid = load_grid(args.grid, args.rows, args.columns)
+        scene, grid = load_grid(args.grid, args.rows, args.columns, scene_path=args.scene, task_name=args.task)
         checkpoints = [resolve_checkpoint(path) for path in args.checkpoints]
         if len(set(checkpoints)) != len(checkpoints):
             raise ValueError("Specify distinct checkpoints.")

@@ -148,8 +148,8 @@ def main(argv=None):
                         help="Fixed target cube spawn coordinates in meters")
     target.add_argument("--target-cell", nargs=2, type=int, metavar=("ROW", "COLUMN"),
                         help="Uniformly sample the target in a one-based grid cell.")
-    parser.add_argument("--grid", type=Path, default=Path(__file__).resolve().parent.parent / "grid_spawns.json",
-                        help="Saved grid bounds for --target-cell.")
+    parser.add_argument("--grid", type=Path,
+                        help="Override the scene grid for --target-cell.")
     parser.add_argument("--task-name", help="Task instruction supplied to the policy")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--simulator-seed", type=nonnegative_int, default=42)

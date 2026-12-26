@@ -78,7 +78,7 @@ python scripts/scene.py view
 
 **Task scene**
 
-Preview single pick and place. The legend shows the target cube, which defaults to red.
+Preview single pick and place. The legend shows the task, target cube, spawn bounds, TCP offset, and tray center. The target defaults to red.
 
 ```bash
 python scripts/scene.py view --task single-pick-and-place
@@ -308,6 +308,27 @@ If this resumed run is interrupted, use the same module and point `--config_path
 The local run reached step **70,820**, with its final model saved under `outputs/train/so101_50_ep_uniform/checkpoints/070820/pretrained_model`. Its `last` checkpoint points to step 70,820. The training input was `data/training/lerobot` (50 episodes, 28,325 frames at 30 FPS).
 
 ## 4. Run a single SmolVLA rollout
+
+### Preview and save a spawn grid
+
+Use `--grid ROWS COLUMNS` to divide the spawn area into cells. Rows divide Y and columns divide X. Run these commands from the project root with `so101-isaac` active. Close Isaac Sim before saving.
+
+```bash
+python scripts/scene.py view --scene tasks/single_pick_and_place/scene.json --grid 4 6
+python scripts/scene.py save --scene tasks/single_pick_and_place/scene.json --grid 4 6
+```
+
+The scene stores only the dimensions in `spawn_grid`. The 24 cells follow the current spawn bounds. To inspect the saved grid, use `--grid` without dimensions.
+
+```bash
+python scripts/scene.py view --scene tasks/single_pick_and_place/scene.json --grid
+```
+
+To remove it, run `python scripts/scene.py save --scene tasks/single_pick_and_place/scene.json --clear-grid`.
+
+For grid-based collection and evaluation, `--grid PATH` overrides the embedded grid. If neither is supplied, the commands use `grid_spawns.json`.
+
+### Evaluate a checkpoint
 
 Use the `.venv/so101-lerobot` environment with the SmolVLA extra installed. It inherits the Isaac Sim dependencies from the Conda environment used to create it.
 
