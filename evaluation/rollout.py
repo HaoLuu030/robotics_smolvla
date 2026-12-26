@@ -138,7 +138,7 @@ def ema_alpha_value(value):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("checkpoint", help=f"Local checkpoint, its pretrained_model directory, or {BASE_MODEL_ID}")
     parser.add_argument("--task", choices=TASKS, default=DEFAULT_TASK)
     parser.add_argument("--scene", type=Path, help="Override the saved task scene.")
@@ -147,8 +147,6 @@ def main(argv=None):
                         help="Fixed target cube spawn coordinates in meters")
     target.add_argument("--target-cell", nargs=2, type=int, metavar=("ROW", "COLUMN"),
                         help="Uniformly sample the target in a one-based grid cell.")
-    parser.add_argument("--grid", type=Path,
-                        help="Override the scene grid for --target-cell.")
     parser.add_argument("--task-name", help="Task instruction supplied to the policy")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--simulator-seed", type=nonnegative_int, default=42)
@@ -168,7 +166,7 @@ def main(argv=None):
         if args.target_position is not None:
             scene = scene.with_target_position(*args.target_position)
         elif args.target_cell is not None:
-            scene = scene.with_target_cell(args.grid, *args.target_cell)
+            scene = scene.with_target_cell(*args.target_cell)
             scene.positions(scene.seed, distribution=args.distribution)
         task_name = DEFAULT_TASK_NAME if args.task_name is None else args.task_name.strip()
         if not task_name:

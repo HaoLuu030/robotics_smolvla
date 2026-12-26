@@ -13,7 +13,6 @@ from .config import CUBE_NAMES, TARGET_CUBE_INDEX
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SCENE_PATH = PROJECT_ROOT / "scenes" / "template.json"
-DEFAULT_GRID_PATH = PROJECT_ROOT / "grid_spawns.json"
 
 
 def parse_spawn_grid(data):
@@ -126,14 +125,15 @@ class CubeScene:
             raise ValueError("A single target requires a single-pick-and-place task with exactly one cube.")
         return CUBE_NAMES.index(self.task.objects[0])
 
-    def load_grid(self, grid_path=None):
-        if grid_path is None and self.spawn_grid is not None:
-            return make_grid(self, *self.spawn_grid)
-        with (grid_path or DEFAULT_GRID_PATH).open(encoding="utf-8") as stream:
-            return json.load(stream)
+    def load_grid(self, *, rows=None, columns=None):
+        if self.spawn_grid is None:
+            raise ValueError("No saved grid. Save one with python scripts/scene.py save "
+                             "--task single-pick-and-place --grid 5 3, or use --scene PATH for a custom scene.")
+        saved_rows, saved_columns = self.spawn_grid
+        return make_grid(self, rows or saved_rows, columns or saved_columns)
 
-    def with_target_cell(self, grid_path, row, column):
-        return self.with_grid_cell(self.load_grid(grid_path), row, column)
+    def with_target_cell(self, row, column):
+        return self.with_grid_cell(self.load_grid(), row, column)
 
     def with_grid_cell(self, grid, row, column):
         _ = self.target_index

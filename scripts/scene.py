@@ -1,7 +1,6 @@
 """View or save the tabletop scene in Isaac Sim."""
 
 import argparse
-from functools import partial
 import json
 import os
 from pathlib import Path
@@ -13,6 +12,7 @@ if not __package__:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.config import ACTIVE_CUBE_INDICES, CUBE_NAMES
+from core.episode import prepare_scene
 from core.scene import DEFAULT_SCENE_PATH, CubeScene, SceneTask
 from tasks.registry import TASKS
 
@@ -36,6 +36,34 @@ def mark_bounds(stage, scene):
         bar.AddTranslateOp().Set(Gf.Vec3d(x, y, 0.002))
         bar.AddScaleOp().Set(Gf.Vec3f(width, length, 0.002))
         bar.CreateDisplayColorAttr([Gf.Vec3f(0.02, 0.75, 1.0)])
+
+
+def draw_grid(stage, grid):
+    from pxr import Gf, UsdGeom
+
+    root = "/World/SpawnGrid"
+    UsdGeom.Xform.Define(stage, root)
+    x_edges, y_edges = grid["x_edges"], grid["y_edges"]
+    x_min, x_max = x_edges[0], x_edges[-1]
+    y_min, y_max = y_edges[0], y_edges[-1]
+    width = (x_max - x_min) / grid["columns"]
+    depth = (y_max - y_min) / grid["rows"]
+    line_width = min(0.001, width / 10, depth / 10)
+
+    def bar(name, position, size, color):
+        prim = UsdGeom.Cube.Define(stage, f"{root}/{name}")
+        prim.CreateSizeAttr(1.0)
+        prim.AddTranslateOp().Set(Gf.Vec3d(*position))
+        prim.AddScaleOp().Set(Gf.Vec3f(*size))
+        prim.CreateDisplayColorAttr([Gf.Vec3f(*color)])
+
+    line_color = (0.29, 0.55, 0.66)
+    for index, x in enumerate(x_edges[1:-1], 1):
+        bar(f"Column_{index}", (x, (y_min + y_max) / 2, 0.004),
+            (line_width, y_max - y_min, 0.001), line_color)
+    for index, y in enumerate(y_edges[1:-1], 1):
+        bar(f"Row_{index}", ((x_min + x_max) / 2, y, 0.004),
+            (x_max - x_min, line_width, 0.001), line_color)
 
 
 def mark_tcp(stage, simulator):
@@ -72,7 +100,7 @@ def legend_labels(scene, *, show_spawn_bounds, show_tcp, show_tray=False):
 
 
 def view_scene(scene, positions, *, show_tcp=False, show_spawn_bounds=False, show_tray=False,
-               draw_overlay=None, overlay_labels=()):
+               grid=None):
     tray = scene.tray_center
     os.environ.setdefault("OMNI_KIT_ACCEPT_EULA", "YES")
     from isaacsim import SimulationApp
@@ -89,25 +117,22 @@ def view_scene(scene, positions, *, show_tcp=False, show_spawn_bounds=False, sho
         # Reuse the GUI app when the tabletop environment asks for its app.
         env._APP = app
         simulator = Simulator(capture_images=False, box_center=tray)
-        simulator.tcp_offset = simulator.tcp_offset.copy()
-        simulator.tcp_offset[:] = scene.tcp_offset
-        if positions is None:
-            simulator.reset(seed=scene.seed)
-            simulator.set_active_cubes([])
-        else:
-            simulator.initialize_environment(cube_positions=positions)
+        _, _, failure_reason = prepare_scene(simulator, scene, positions)
+        if failure_reason is not None:
+            raise ValueError(failure_reason)
         stage = get_current_stage()
         if show_spawn_bounds:
             mark_bounds(stage, scene)
         if show_tcp:
             mark_tcp(stage, simulator)
-        if draw_overlay is not None:
-            draw_overlay(stage)
+        if grid is not None:
+            draw_grid(stage, grid)
         set_camera_view(eye=[0.53, -0.35, 0.70], target=[0.20, 0.0, 0.0])
 
         labels = legend_labels(scene, show_spawn_bounds=show_spawn_bounds, show_tcp=show_tcp,
                                show_tray=show_tray)
-        labels.extend(overlay_labels)
+        if grid is not None:
+            labels.append(f"{grid['rows']} × {grid['columns']} grid: {len(grid['cells'])} cells")
         if labels:
             legend = ui.Window("Scene", width=340, height=48 + 24 * len(labels))
             with legend.frame:
@@ -257,8 +282,6 @@ def main():
         elif args.mode == "save" and args.clear_grid:
             data.pop("spawn_grid", None)
         scene = CubeScene.from_data(data)
-        if args.grid == [] and scene.spawn_grid is None:
-            parser.error("No saved grid. Use --grid ROWS COLUMNS to preview one.")
         positions = scene.positions(scene.seed)
         if args.mode == "save":
             output = args.output or (registered.scene_path if registered else path)
@@ -274,21 +297,14 @@ def main():
             save_scene(output, data)
             print(f"Saved scene to {output}")
             return
+        task_preview = scene.task is not None
+        grid = scene.load_grid() if args.grid is not None else None
+        view_scene(scene, positions, show_tcp=task_preview or args.tcp is not None,
+                   show_tray=task_preview or args.tray is not None,
+                   show_spawn_bounds=task_preview or grid is not None or any(v is not None for v in overrides.values()),
+                   grid=grid)
     except (OSError, ValueError) as error:
         parser.error(f"Invalid scene: {error}")
-    task_preview = scene.task is not None
-    draw_overlay = None
-    overlay_labels = ()
-    if args.grid is not None:
-        from scripts.grid_spawner import draw_grid
-
-        grid = scene.load_grid()
-        draw_overlay = partial(draw_grid, grid=grid)
-        overlay_labels = (f"{grid['rows']} × {grid['columns']} grid: {len(grid['cells'])} cells",)
-    view_scene(scene, positions, show_tcp=task_preview or args.tcp is not None,
-               show_tray=task_preview or args.tray is not None,
-               show_spawn_bounds=task_preview or args.grid is not None or any(v is not None for v in overrides.values()),
-               draw_overlay=draw_overlay, overlay_labels=overlay_labels)
 
 
 if __name__ == "__main__":

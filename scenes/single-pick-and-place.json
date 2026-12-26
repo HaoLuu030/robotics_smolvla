@@ -27,5 +27,9 @@
     "objects": [
       "red"
     ]
+  },
+  "spawn_grid": {
+    "rows": 5,
+    "columns": 3
   }
 }

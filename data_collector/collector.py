@@ -17,8 +17,8 @@ from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
 from tasks.registry import DEFAULT_TASK, TASKS
 
 
-def grid_scenes(scene, grid_path, distribution, rows=None):
-    grid = scene.load_grid(grid_path)
+def grid_scenes(scene, distribution, rows=None):
+    grid = scene.load_grid()
     valid = []
     for cell in sorted(grid["cells"], key=lambda cell: (cell["row"], cell["column"])):
         row, column = cell["row"], cell["column"]
@@ -53,7 +53,7 @@ def finish_collection(staging, successful_count):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
         "legacy_task",
         nargs="?",
@@ -71,8 +71,6 @@ def main(argv=None):
                         help="Cycle through valid grid cells with a new spawn seed each attempt.")
     parser.add_argument("--grid-rows", nargs=2, type=int, metavar=("FIRST", "LAST"),
                         help="Inclusive range of grid rows to cycle through.")
-    parser.add_argument("--grid", type=Path,
-                        help="Override the scene grid for --target-cell or --cycle-grid.")
     parser.add_argument(
         "--distribution", choices=SPAWN_DISTRIBUTIONS, default=DEFAULT_SPAWN_DISTRIBUTION,
         help="Cube spawn distribution for randomized scenes (default: %(default)s).",
@@ -119,10 +117,10 @@ def main(argv=None):
         if args.target_position is not None:
             scene = scene.with_target_position(*args.target_position)
         elif args.target_cell is not None:
-            scene = scene.with_target_cell(args.grid, *args.target_cell)
+            scene = scene.with_target_cell(*args.target_cell)
             scene.positions(scene.seed, distribution=args.distribution)
         elif args.cycle_grid:
-            cells = cycle(grid_scenes(scene, args.grid, args.distribution, args.grid_rows))
+            cells = cycle(grid_scenes(scene, args.distribution, args.grid_rows))
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(f"Invalid scene: {error}")
 

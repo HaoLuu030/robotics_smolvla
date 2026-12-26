@@ -110,9 +110,37 @@ To start fresh, add `--scene scenes/template.json` to the task command. With `--
 
 ## 2. Collect an episode
 
+Run these commands from the project root with `so101-isaac` active.
+
+### Collect one episode
+
 ```bash
 python -m data_collector.collector --task single-pick-and-place --episodes 1
 ```
+
+`--task single-pick-and-place` tells the robot to pick up the target cube and place it in the tray using the settings in `scenes/single-pick-and-place.json`.
+
+`--episodes 1` asks for one successful placement. The collector allows up to three attempts by default. It saves successful and failed attempts. Add `--discard-failed` to keep only successful recordings.
+
+Raw recordings go to `data/DD_MM_YYYY_1ep/episodes/` after one success. The folder name includes the collection date and the actual number of successful episodes.
+
+### Collect your first dataset
+
+```bash
+python -m data_collector.collector --task single-pick-and-place --episodes 50 --convert
+```
+
+This collects 50 successful episodes. For randomized scenes, the collector advances the spawn seed after each attempt to vary the cube’s starting position.
+
+The optional `--convert` flag exports successful episodes to LeRobot after collection. For a completed batch, the raw recordings are in `data/DD_MM_YYYY_50ep/episodes/` and the converted dataset is in `data/DD_MM_YYYY_50ep/lerobot/`. Omit `--convert` to keep only the raw recordings.
+
+To explore other collection options, run:
+
+```bash
+python -m data_collector.collector --help
+```
+
+### Collection options
 
 Preview, collection, rollout, benchmarks, and grid export use `scenes/single-pick-and-place.json` by default. Before the first save, they use `scenes/template.json` with the task defaults from `tasks/single_pick_and_place/task_environment.json`. Pass `--scene PATH` to select another input scene. Existing inline tasks, legacy `target` fields, and positional collector task names still work.
 
@@ -131,10 +159,10 @@ The target uses this position for every attempt. Other active cubes retain their
 To collect additional demonstrations in a specific evaluation cell, use its one-based row and column from the saved grid:
 
 ```bash
-python -m data_collector.collector --task single-pick-and-place --grid grid_spawns.json --target-cell 2 3 --episodes 20
+python -m data_collector.collector --task single-pick-and-place --target-cell 2 3 --episodes 20
 ```
 
-The target is sampled uniformly within that cell on each attempt, subject to clearance checks. Other cubes retain their scene settings and sampling distribution. Use the same grid as your evaluation, and ensure the selected cell fits within the scene bounds. `--target-cell` and `--target-position` are mutually exclusive. The rollout command also accepts `--target-cell` and `--grid`.
+The collector samples the target uniformly within that cell on each attempt, subject to clearance checks. The grid comes from the saved scene. `--target-cell` and `--target-position` are mutually exclusive. The rollout command also accepts `--target-cell`.
 
 Increase `--episodes` for a larger batch. When you specify this option, the collector allows up to three attempts per requested success by default. Set `--max-attempts` to change the total limit. A bare run without `--episodes` defaults to one attempt. An attempt succeeds when the selected cube finishes inside the tray and the arm returns home.
 
