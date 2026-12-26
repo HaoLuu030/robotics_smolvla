@@ -5,7 +5,6 @@ from itertools import cycle
 import os
 import subprocess
 import sys
-from datetime import date
 from pathlib import Path
 
 if not __package__:
@@ -14,7 +13,7 @@ if not __package__:
 from core.config import DEFAULT_TASK_NAME, GRIPPER_CLOSED
 from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
 from scripts.append_episodes import episode_root, lock_directory, successful_episode_paths, validate_destination
-from core.storage import export_path
+from core.storage import export_path, new_batch
 from tasks.registry import DEFAULT_TASK, TASKS
 
 
@@ -37,24 +36,6 @@ def grid_scenes(scene, distribution, rows=None, *, spawn_seed=None):
     if not valid:
         raise ValueError("No grid cells have valid spawn clearance.")
     return valid
-
-
-def new_batch(task):
-    parent = Path("data/raw") / task
-    parent.mkdir(parents=True, exist_ok=True)
-    index = 1
-    while True:
-        batch = parent / f"{date.today():%d_%m_%Y}_{index:02d}"
-        try:
-            batch.mkdir()
-        except FileExistsError:
-            index += 1
-            continue
-        if export_path(batch).exists():
-            batch.rmdir()
-            index += 1
-            continue
-        return batch
 
 
 def main(argv=None):

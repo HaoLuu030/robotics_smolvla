@@ -12,7 +12,7 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.storage import export_path, raw_path
+from core.storage import raw_path, resolve_export
 from scripts.append_episodes import successful_episode_paths
 from tasks.registry import DEFAULT_TASK, TASKS
 
@@ -57,11 +57,7 @@ def main():
         parser.error("--model must be a Hugging Face model ID such as lerobot/smolvla_base")
     training = TASKS[args.task].training()
 
-    root = args.dataset.resolve()
-    if (root / "episodes").is_dir():
-        root = export_path(root)
-    elif (root / "lerobot").is_dir():
-        root /= "lerobot"
+    root = resolve_export(args.dataset)
     try:
         info = json.loads((root / "meta" / "info.json").read_text())
         batch = raw_path(root)

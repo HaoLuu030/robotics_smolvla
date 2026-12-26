@@ -11,7 +11,7 @@ The walkthrough uses SmolVLA and a single pick-and-place task as examples. You'l
 3. [Fine-tune a LeRobot policy](#3-fine-tune-a-lerobot-policy) or resume from a saved training checkpoint.
 4. [Evaluate your policy](#4-evaluate-your-policy) with individual rollouts and paired grid benchmarks.
 
-## Setup
+## Environment Setup
 
 The project uses two Python environments. Set up `so101-isaac` first. If you only need simulation and data collection, you can stop after step 2.
 
@@ -22,13 +22,23 @@ The project uses two Python environments. Set up `so101-isaac` first. If you onl
 
 ### 1. Install prerequisites and clone the repository
 
-On Ubuntu, you’ll need a compatible NVIDIA GPU and driver, enough disk space for Isaac Sim and its dependencies, and Conda available in your shell. The installer creates the environment under `$HOME/miniconda3/envs`.
+Start in a Bash terminal on an Ubuntu x86-64 workstation. The scene preview opens a desktop window. Check that your NVIDIA RTX GPU and driver support the pinned Isaac Sim 6.2 release and CUDA 13. [NVIDIA Isaac Sim requirements](https://docs.isaacsim.omniverse.nvidia.com/6.2.0/installation/requirements.html)
+
+Run these checks before downloading the environments. `nvidia-smi` should list your GPU. On the reference checkout the two Python environments occupy about 26 GB together. Allow additional space for installation caches, recordings, pretrained weights, and checkpoints.
+
+```bash
+uname -m
+nvidia-smi
+df -h "$HOME" .
+```
+
+Install Miniconda if you do not have Conda yet. Follow the Linux x86-64 instructions, enable shell initialization when prompted, reopen Bash, and check that `conda --version` works. If `conda activate` asks you to initialize your shell, run `conda init bash` and reopen the terminal. The project installer creates its environment under `$HOME/miniconda3/envs`. [Miniconda installation guide](https://www.anaconda.com/docs/getting-started/miniconda/install)
 
 Install Git, Git LFS, and the required system libraries, then clone the repository with its submodules.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git git-lfs libxt6 libopengl0 libglu1-mesa
+sudo apt-get install -y git git-lfs ffmpeg libxt6 libopengl0 libglu1-mesa
 git lfs install
 git clone --recurse-submodules https://github.com/HAOLUU030/so101-robot-learning.git
 cd so101-robot-learning
@@ -43,7 +53,14 @@ bash install.sh
 conda activate "$HOME/miniconda3/envs/so101-isaac"
 ```
 
-The installer creates `so101-isaac`, installs CUDA-enabled PyTorch and the simulation dependencies, then checks package compatibility and GPU access.
+Wait for `Installation completed successfully.` The installer downloads the robot assets, checks Python dependencies, and verifies that PyTorch can use the GPU. In a new terminal, return to the cloned directory and repeat the activation command before running project commands.
+
+If a previous attempt left a partial environment, the installer stops to protect it. After fixing the original error, you can retry in a fresh prefix and activate that same path.
+
+```bash
+SO101_ISAAC_PREFIX="$HOME/miniconda3/envs/so101-isaac-retry" bash install.sh
+conda activate "$HOME/miniconda3/envs/so101-isaac-retry"
+```
 
 ### 3. Set up `so101-lerobot`
 
@@ -62,9 +79,18 @@ For SmolVLA training and evaluation, also install the SmolVLA extra.
 .venv/so101-lerobot/bin/python -m pip install 'lerobot[dataset,smolvla]==0.7.1'
 ```
 
+Check that the converter can import its dependencies. If you installed SmolVLA, also run the second command to check the training entry point.
+
+```bash
+.venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py --check
+.venv/so101-lerobot/bin/python -m lerobot_tools.resume_smolvla --help
+```
+
+The two environments share packages. In the tested LeRobot overlay, `pip check` reports conflicts for `requests`, `click`, `idna`, and `filelock` with Isaac Sim’s pins. The base simulation environment passes its own `pip check`. Use the converter check above and a simulator preview to check your installation.
+
 ## 1. Preview and save a scene
 
-Run these commands from the project root with `so101-isaac` active. Close Isaac Sim after each preview.
+Run these commands from the project root with `so101-isaac` active. On the first launch, shader compilation can continue for several minutes after the console says `app ready`. Wait for the scene to appear, then close Isaac Sim before starting the next preview. The preview and simulation startup code set NVIDIA’s license-acceptance flag. Review the terms before launching. [Isaac Sim license](https://docs.isaacsim.omniverse.nvidia.com/latest/common/NVIDIA_Omniverse_License_Agreement.html)
 
 ### Preview a scene
 
@@ -78,7 +104,7 @@ python scripts/scene.py view
 
 **Task scene**
 
-Preview single pick and place. The legend shows the task, target cube, spawn bounds, TCP offset, and tray center. The first preview uses the template and the task defaults. Once you save, subsequent previews use the saved task scene.
+Preview single pick and place. The legend shows the task, target cube, spawn bounds, TCP offset, and tray center. The preview uses the saved task scene included in the repository. If that file is missing, it uses the template and task defaults.
 
 ```bash
 python scripts/scene.py view --task single-pick-and-place
@@ -118,7 +144,9 @@ First, save a single pick-and-place scene with the red cube as the target.
 python scripts/scene.py save --task single-pick-and-place --target red
 ```
 
-Then collect 50 successful episodes using the settings in `scenes/single-pick-and-place.json`.
+For a quick setup check, you can first run the command below with `--episodes 1`. A successful run prints the raw batch path and, with `--convert`, the export path. Use the 50-episode command for the training example.
+
+Collect 50 successful episodes using the settings in `scenes/single-pick-and-place.json`.
 
 If you stopped after setup step 2, omit `--convert` and remove the trailing `\` from the `--task-description` line. To export the recordings to LeRobot, complete setup step 3 and keep `--convert`.
 
@@ -152,7 +180,7 @@ data/
 └── lerobot/single-pick-and-place/20_12_2026_01/
 ```
 
-The suffix counts batches for that task on that date. Without `--convert`, the collector writes only the raw recordings. The export's `meta/info.json` records the number of successful episodes in `total_episodes`.
+The batch ID uses `DD_MM_YYYY` followed by a daily sequence number for that task. Replace `20_12_2026_01` in the examples below with the ID printed by your collector. With `--convert`, the collector exports successful episodes. Otherwise, it writes only the raw recordings. The export's `meta/info.json` records the number of successful episodes in `total_episodes`.
 
 ### Find and inspect recordings
 
@@ -169,11 +197,18 @@ For the wrist camera, replace `images/front` with `images/wrist`.
 
 ### Export a batch to LeRobot
 
-With [LeRobot installed](#3-set-up-so101-lerobot), use the raw batch path to create or refresh its paired export.
+If you collected without `--convert`, [install LeRobot](#3-set-up-so101-lerobot) and pass the raw batch folder to the converter. It creates the matching export under `data/lerobot/`. If you already have an export, skip this step or add `--refresh` to rebuild it.
 
 ```bash
 .venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
-  --batch data/raw/single-pick-and-place/20_12_2026_01 --refresh
+  --batch data/raw/single-pick-and-place/20_12_2026_01
+```
+
+To inspect the export and read its first sample, pass either the raw batch folder or the LeRobot export.
+
+```bash
+.venv/so101-lerobot/bin/python lerobot_tools/validate_lerobot.py \
+  data/raw/single-pick-and-place/20_12_2026_01
 ```
 
 ## 3. Fine-tune a LeRobot policy
@@ -192,7 +227,7 @@ To select a pretrained policy, copy its full `owner/model` ID from the [LeRobot 
 
 ### Example with SmolVLA
 
-This example fine-tunes SmolVLA on the 50-episode dataset from [Section 2](#2-collect-your-first-dataset). Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot) and replace the example batch path with yours.
+The first training run needs internet access to download pretrained weights from Hugging Face. This example fine-tunes SmolVLA on the 50-episode dataset from [Section 2](#2-collect-your-first-dataset). Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot) and replace the example batch path with yours.
 
 ```bash
 .venv/so101-lerobot/bin/python -m lerobot_tools.train \
@@ -219,8 +254,6 @@ outputs/train/so101_<model>_<task>_<episode_count>ep/
 | `episode_count` | `total_episodes` in the export’s `meta/info.json` | `50` |
 
 The example above creates `outputs/train/so101_smolvla_base_single-pick-and-place_50ep/`. If that directory already exists, the launcher tries `_2`, then `_3`, and so on.
-
-The count comes from the selected export.
 
 To choose your own path, add `--output-dir outputs/train/my-run`. Use a new directory outside the dataset export. Add `--dry-run` to check the dataset metadata and preview the training command, including the output path.
 
@@ -272,7 +305,7 @@ The examples below use the latest checkpoint from the [SmolVLA training run in S
   --task-description "<instruction>"
 ```
 
-A rollout runs one episode using the saved task scene. To watch the policy try to pick up the red cube and place it in the tray, run the following command.
+A rollout runs one episode headlessly using the saved task scene and prints the result. To save camera frames for playback, add `--record-dir outputs/rollouts/red-cube`. Use the playback command from Section 2 with the episode path printed in the result.
 
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.rollout \
@@ -307,15 +340,16 @@ To preview a different grid, run `python scripts/scene.py view --task single-pic
 
 ## Optional Hugging Face upload
 
-To publish a formatted batch as a **new private dataset**, sign in with a write token and choose an unused repository name. Upload only the LeRobot export:
+To publish a formatted batch as a **new private dataset**, sign in with a write token and choose an unused repository name. Pass the raw batch folder or the LeRobot export. The script uploads the paired export. Add `--dry-run` to check the local batch and destination without publishing.
 
 ```bash
 .venv/so101-lerobot/bin/hf auth login
-.venv/so101-lerobot/bin/hf upload YOUR_USERNAME/so101-pick-place-batch \
-    data/lerobot/single-pick-and-place/20_12_2026_01 . --repo-type dataset --private
+.venv/so101-lerobot/bin/python lerobot_tools/upload_dataset.py \
+  data/lerobot/single-pick-and-place/20_12_2026_01 \
+  --repo-id YOUR_USERNAME/so101-pick-place-batch
 ```
 
-Appending to an existing LeRobot dataset requires merging the episode indices, files, and metadata. A direct folder upload to an existing dataset can overwrite files because each local export starts at episode index zero. The current [upload script](lerobot_tools/upload_dataset.py) targets the earlier dataset layout and has no batch-append command.
+Appending to an existing LeRobot dataset requires merging the episode indices, files, and metadata. A direct folder upload to an existing dataset can overwrite files because each local export starts at episode index zero. The [upload script](lerobot_tools/upload_dataset.py) requires a new repository name.
 
 ## Project structure
 
@@ -328,7 +362,8 @@ so101-robot-learning/
 │   ├── randomizer.py               # Cube placement and clearance checks
 │   ├── episode.py                  # Home-before-spawn initialization
 │   ├── motion.py                   # Shared homing and settling routines
-│   └── recorder.py                 # Raw episode recording
+│   ├── recorder.py                 # Raw episode recording
+│   └── storage.py                  # Matching raw and LeRobot batch paths
 ├── data_collector/
 │   ├── collector.py                # Collection CLI and batch loop
 │   └── controller.py               # Scripted expert IK controller
@@ -342,8 +377,8 @@ so101-robot-learning/
 │   └── scene.py                    # Preview and save scene layouts and evaluation grids
 ├── lerobot_tools/
 │   ├── convert_to_lerobot.py       # Export a raw batch to LeRobot
-│   ├── validate_lerobot.py         # Inspect the legacy local LeRobot dataset
-│   ├── upload_dataset.py           # Upload a legacy dataset to the Hub
+│   ├── validate_lerobot.py         # Inspect a local LeRobot export
+│   ├── upload_dataset.py           # Upload a batch to a new private Hub dataset
 │   ├── train.py                    # Fine-tune a pretrained LeRobot policy
 │   ├── train_smolvla.py            # Compatibility entry point
 │   ├── resume_smolvla.py           # Resume training with a custom LR schedule
@@ -411,7 +446,7 @@ Installed dependencies and generated datasets are not stored in Git.
 - [x] Create a simulation interface.
 - [x] Configure Git submodules.
 - [x] Prepare automated environment installation.
-- [ ] Validate clean installation.
+- [x] Validate a fresh Conda environment and LeRobot virtual environment on Ubuntu 24.04 x86-64, including one GPU collection, dataset export, and SmolVLA training step.
 - [x] Implement configurable cube scenes and randomization.
 - [x] Implement batch collection with placement verification.
 - [x] Support fixed target positions and normal or uniform cube spawning.

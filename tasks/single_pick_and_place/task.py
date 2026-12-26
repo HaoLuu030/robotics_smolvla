@@ -109,7 +109,7 @@ class Collector:
 
     def __init__(
         self, simulator, scene=None, *, task_name=DEFAULT_TASK_NAME,
-        recording_root="data/episodes", keep_failed=True, log_grasp_handoff=False,
+        recording_root=None, keep_failed=True, log_grasp_handoff=False,
     ):
 
         self.sim = simulator

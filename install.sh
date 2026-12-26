@@ -3,7 +3,8 @@
 set -euo pipefail
 
 # Define environment location
-ENV_PATH="$HOME/miniconda3/envs/so101-isaac"
+ENV_PATH="${SO101_ISAAC_PREFIX:-$HOME/miniconda3/envs/so101-isaac}"
+cd -- "$(dirname -- "$0")"
 
 # Check prerequisites
 command -v conda >/dev/null || {
@@ -13,6 +14,11 @@ command -v conda >/dev/null || {
 
 command -v git >/dev/null || {
     echo "Error: Git is not installed."
+    exit 1
+}
+
+git lfs version >/dev/null || {
+    echo "Install git-lfs and run git lfs install before continuing." >&2
     exit 1
 }
 
@@ -26,6 +32,12 @@ fi
 echo "[1/6] Initializing Git submodules..."
 
 git submodule update --init --recursive
+git -C so101-tabletop-isaac lfs pull
+model="so101-tabletop-isaac/so101_new_calib/configuration/so101_new_calib_base.usd"
+if [[ ! -s "$model" ]] || grep -aq '^version https://git-lfs.github.com/spec/' "$model"; then
+    echo "The robot model is missing. Check Git LFS access to the simulation submodule." >&2
+    exit 1
+fi
 
 echo "[2/6] Creating Conda environment..."
 

@@ -7,13 +7,13 @@ from shutil import rmtree
 from tempfile import mkdtemp
 from PIL import Image
 
+from core.storage import new_batch
+from tasks.registry import DEFAULT_TASK
+
 
 class EpisodeRecorder:
 
-    def __init__(self, root_dir="data/episodes", fps=30, *, keep_failed=True, save_images=True):
-
-        self.root_dir = Path(root_dir)
-        self.root_dir.mkdir(parents=True, exist_ok=True)
+    def __init__(self, root_dir=None, fps=30, *, keep_failed=True, save_images=True):
 
         self.fps = float(fps)
         self.keep_failed = keep_failed
@@ -22,7 +22,9 @@ class EpisodeRecorder:
         if self.fps <= 0:
             raise ValueError("FPS must be positive.")
 
-        self.active = False 
+        self.root_dir = new_batch(DEFAULT_TASK) / "episodes" if root_dir is None else Path(root_dir)
+        self.root_dir.mkdir(parents=True, exist_ok=True)
+        self.active = False
 
     def start_episode(
         self,

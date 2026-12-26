@@ -7,4 +7,5 @@ gymnasium==1.4.0
 huggingface_hub==1.16.1
 
 # Additional project dependencies
-# To be added as the project develops
+scipy==1.17.0
+Pillow==12.3.0
