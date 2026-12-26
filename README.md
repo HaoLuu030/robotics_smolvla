@@ -8,6 +8,7 @@ The workflow is to preview and save a tabletop layout, collect single-pick-and-p
 
 1. [Preview and save a scene](#1-preview-and-save-a-scene), including cube spawn bounds, tray position and gripper TCP calibration.
 2. [Collect expert demonstrations](#2-collect-your-first-dataset) and export successful episodes to LeRobot v3.0.
+3. [Fine-tune SmolVLA](#3-fine-tune-smolvla) or resume from a saved training checkpoint.
 4. [Evaluate the policy](#4-run-a-single-smolvla-rollout) with individual rollouts and paired grid benchmarks.
 
 ## Setup
@@ -137,7 +138,7 @@ To explore other collection options, run the following command.
 python -m data_collector.collector --help
 ```
 
-### Task guides
+### Task implementations
 
 - [Single pick and place](tasks/single_pick_and_place/README.md)
 
@@ -176,6 +177,53 @@ batch=data/OLD_BATCH
 .venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
   --output "$batch/lerobot_combined" "$batch"/episodes/episode_*
 ```
+
+## 3. Fine-tune SmolVLA
+
+Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot). Run the commands below from the project root.
+
+### Fine-tune your first SmolVLA policy
+
+This project uses LeRobot’s training modules, so the training workflow is much the same as in LeRobot. The launcher loads the pretrained SmolVLA model and maps the `front` and `wrist` cameras to its inputs.
+
+Replace `data/14_12_2026_20ep` with your batch folder or the path to your LeRobot export. Choose a new output directory:
+
+```bash
+.venv/so101-lerobot/bin/python lerobot_tools/train_smolvla.py data/14_12_2026_20ep \
+  --output-dir outputs/train/so101 --steps 20000 --batch-size 4
+```
+
+Training uses CUDA by default. LeRobot saves a checkpoint every 1,000 steps and at the end.
+
+### Resume training from a checkpoint
+
+To continue an interrupted run, point `--config_path` to the latest checkpoint’s `train_config.json`:
+
+```bash
+.venv/so101-lerobot/bin/python -m lerobot_tools.resume_smolvla \
+  --config_path=outputs/train/so101/checkpoints/last/pretrained_model/train_config.json \
+  --resume=true
+```
+
+LeRobot restores the training state and continues toward the original step limit. To extend the run, set `--steps` to the new total.
+
+#### Resume training with learning rate warmup
+
+Use the project’s `resume_cosine` scheduler to warm up the learning rate again. Starting from the 20,000-step checkpoint, this example raises the learning rate to its peak over 2,000 steps, then gradually lowers it along a cosine curve until step 30,000:
+
+```bash
+.venv/so101-lerobot/bin/python -m lerobot_tools.resume_smolvla \
+  --config_path=outputs/train/so101/checkpoints/020000/pretrained_model/train_config.json \
+  --resume=true --steps=30000 \
+  --scheduler.type=resume_cosine \
+  --scheduler.resume_step=20000 \
+  --scheduler.num_warmup_steps=2000 \
+  --scheduler.num_decay_steps=30000
+```
+
+Set `--scheduler.resume_step` to the checkpoint step where the warmup begins. Set `--scheduler.num_decay_steps` to the step where the decay ends.
+
+If training is interrupted again, point `--config_path` to the latest checkpoint and keep the original scheduler settings so the warmup stays anchored to step 20,000.
 
 ## 4. Run a single SmolVLA rollout
 
