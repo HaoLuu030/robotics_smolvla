@@ -75,7 +75,8 @@ def main(argv=None):
         "--distribution", choices=SPAWN_DISTRIBUTIONS, default=DEFAULT_SPAWN_DISTRIBUTION,
         help="Cube spawn distribution for randomized scenes (default: %(default)s).",
     )
-    parser.add_argument("--task-name", default=DEFAULT_TASK_NAME, help="Task instruction saved in each recording.")
+    parser.add_argument("--task-description", "--task-name", dest="task_name", default=DEFAULT_TASK_NAME,
+                        help="Instruction text saved in each recording.")
     parser.add_argument("--episodes", type=int, help="Number of successful placements to collect. Defaults to one.")
     parser.add_argument("--log-grasp-handoff", action="store_true",
                         help="Log TCP error and velocity at the approach-to-descent handoff.")
@@ -102,7 +103,7 @@ def main(argv=None):
         parser.error("--grid-rows requires --cycle-grid and 1 <= FIRST <= LAST.")
     task_name = args.task_name.strip()
     if not task_name:
-        parser.error("--task-name cannot be empty.")
+        parser.error("--task-description cannot be empty.")
     episodes = args.episodes if args.episodes is not None else 1
     if episodes < 1:
         parser.error("--episodes must be at least 1.")

@@ -126,45 +126,29 @@ Raw recordings go to `data/DD_MM_YYYY_1ep/episodes/` after one success. The fold
 
 ### Collect your first dataset
 
+First, save a single pick-and-place scene with the red cube as the target.
+
 ```bash
-python -m data_collector.collector --task single-pick-and-place --episodes 50 --convert
+python scripts/scene.py save --task single-pick-and-place --target red
 ```
 
-This collects 50 successful episodes. For randomized scenes, the collector advances the spawn seed after each attempt to vary the cube’s starting position.
+Then collect 50 successful episodes using that scene:
 
-The optional `--convert` flag exports successful episodes to LeRobot after collection. For a completed batch, the raw recordings are in `data/DD_MM_YYYY_50ep/episodes/` and the converted dataset is in `data/DD_MM_YYYY_50ep/lerobot/`. Omit `--convert` to keep only the raw recordings.
+```bash
+python -m data_collector.collector --task single-pick-and-place --episodes 50 \
+  --task-description "Pick up the red cube and place it in the tray." \
+  --convert
+```
+
+`--task-description` sets the instruction saved with each recording. If you omit it, the collector uses “Pick up the selected cube and place it in the box.”
+
+The optional `--convert` flag exports successful episodes to LeRobot. For a completed batch, you’ll find the raw recordings in `data/DD_MM_YYYY_50ep/episodes/` and the converted dataset in `data/DD_MM_YYYY_50ep/lerobot/`.
 
 To explore other collection options, run:
 
 ```bash
 python -m data_collector.collector --help
 ```
-
-### Collection options
-
-Preview, collection, rollout, benchmarks, and grid export use `scenes/single-pick-and-place.json` by default. Before the first save, they use `scenes/template.json` with the task defaults from `tasks/single_pick_and_place/task_environment.json`. Pass `--scene PATH` to select another input scene. Existing inline tasks, legacy `target` fields, and positional collector task names still work.
-
-If you change the target color, update `--task-name` to match.
-
-Pass `--distribution uniform` to sample evenly across the bounds before clearance checks, or `--distribution normal` to explicitly select the default. Scenes with fixed cube coordinates use those coordinates. Each randomized recording saves the distribution in its metadata.
-
-To collect at a specific target cube position, pass its X and Y coordinates in meters:
-
-```bash
-python -m data_collector.collector --task single-pick-and-place --target-position 0.22 0.0 --episodes 1
-```
-
-The target uses this position for every attempt. Other active cubes retain their scene settings, including the selected `--distribution` for randomized cubes. The position must satisfy the scene's spawn bounds and clearance checks. Omit `--target-position` to resume ordinary scene sampling.
-
-To collect additional demonstrations in a specific evaluation cell, use its one-based row and column from the saved grid:
-
-```bash
-python -m data_collector.collector --task single-pick-and-place --target-cell 2 3 --episodes 20
-```
-
-The collector samples the target uniformly within that cell on each attempt, subject to clearance checks. The grid comes from the saved scene. `--target-cell` and `--target-position` are mutually exclusive. The rollout command also accepts `--target-cell`.
-
-Increase `--episodes` for a larger batch. When you specify this option, the collector allows up to three attempts per requested success by default. Set `--max-attempts` to change the total limit. A bare run without `--episodes` defaults to one attempt. An attempt succeeds when the selected cube finishes inside the tray and the arm returns home.
 
 ### Expert single-pick-and-place sequence
 
@@ -366,7 +350,7 @@ To evaluate the original pretrained SmolVLA weights before fine-tuning, run:
 .venv/so101-lerobot/bin/python -m evaluation.rollout lerobot/smolvla_base \
     --task single-pick-and-place \
     --target-position 0.26 -0.0953 \
-    --task-name "Pick up the red cube and place it in the box" \
+    --task-description "Pick up the red cube and place it in the box" \
     --record-dir outputs/rollouts/smolvla-base/episodes
 ```
 
@@ -378,7 +362,7 @@ To evaluate a fine-tuned checkpoint, run:
 .venv/so101-lerobot/bin/python -m evaluation.rollout \
     outputs/train/so101-smoke/checkpoints/last/pretrained_model \
     --task single-pick-and-place \
-    --task-name "Pick up the red cube and place it in the box" \
+    --task-description "Pick up the red cube and place it in the box" \
     --record-dir outputs/rollouts/so101-smoke/episodes
 ```
 

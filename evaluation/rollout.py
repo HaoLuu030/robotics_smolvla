@@ -147,7 +147,8 @@ def main(argv=None):
                         help="Fixed target cube spawn coordinates in meters")
     target.add_argument("--target-cell", nargs=2, type=int, metavar=("ROW", "COLUMN"),
                         help="Uniformly sample the target in a one-based grid cell.")
-    parser.add_argument("--task-name", help="Task instruction supplied to the policy")
+    parser.add_argument("--task-description", "--task-name", dest="task_name",
+                        help="Instruction text supplied to the policy.")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--simulator-seed", type=nonnegative_int, default=42)
     parser.add_argument("--spawn-seed", type=nonnegative_int, help="Override the scene seed")

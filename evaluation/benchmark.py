@@ -126,7 +126,8 @@ def main(argv=None):
                         help="Arm action EMA weight for all checkpoints (0 < alpha <= 1; 1 disables smoothing)")
     parser.add_argument("--success-hold-steps", type=positive_int, default=10)
     parser.add_argument("--require-home", action="store_true")
-    parser.add_argument("--task-name", default=DEFAULT_TASK_NAME)
+    parser.add_argument("--task-description", "--task-name", dest="task_name", default=DEFAULT_TASK_NAME,
+                        help="Instruction text supplied to each policy.")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--output-dir", type=Path, required=True, help="New benchmark output directory")
     parser.add_argument("--no-save-images", action="store_true",
