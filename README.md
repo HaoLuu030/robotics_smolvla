@@ -372,7 +372,6 @@ robotics_smolvla/
 ├── so101-tabletop-isaac/           # Git submodule
 ├── environment.yml
 ├── requirements.txt
-├── requirements.snapshot.txt
 ├── install.sh
 ├── .gitignore
 ├── .gitmodules
@@ -417,7 +416,6 @@ git submodule update --init --recursive
 
 - `environment.yml`: Python runtime and Conda configuration.
 - `requirements.txt`: Direct Python dependencies and upstream requirements.
-- `requirements.snapshot.txt`: Reference snapshot of installed Python packages.
 - `install.sh`: Automated installation procedure.
 - `.gitmodules`: External source code dependencies.
 - `.gitignore`: Excludes installed environments, caches, and generated files.
