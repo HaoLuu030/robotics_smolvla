@@ -1,4 +1,4 @@
-"""Collect recorded SO-101 pick-and-place episodes."""
+"""Collect recorded SO-101 single-pick-and-place episodes."""
 
 import argparse
 import json
@@ -15,8 +15,7 @@ if not __package__:
 
 from core.config import DEFAULT_TASK_NAME, GRIPPER_CLOSED
 from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
-from core.scene import CubeScene
-from data_collector.tasks.pick_and_place.task import Collector, TaskState
+from tasks.registry import DEFAULT_TASK, TASKS
 
 
 def grid_scenes(scene, grid_path, distribution, rows=None):
@@ -58,16 +57,16 @@ def finish_collection(staging, successful_count):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "task",
+        "legacy_task",
         nargs="?",
-        choices=("pick-and-place",),
-        default="pick-and-place",
-        help="Collection task. Defaults to pick-and-place."
+        choices=(*TASKS, "pick-and-place"),
+        help="Positional alias for --task."
     )
-    parser.add_argument("--scene", type=Path, help="JSON cube scene. Defaults to four randomized cubes.")
+    parser.add_argument("--task", choices=TASKS, help=f"Collection task (default: {DEFAULT_TASK}).")
+    parser.add_argument("--scene", type=Path, help="Override the saved task scene.")
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--target-position", nargs=2, type=float, metavar=("X", "Y"),
-                        help="Fixed target cube spawn coordinates in meters; other cubes use the scene settings.")
+                        help="Fixed target cube spawn coordinates in meters.")
     target.add_argument("--target-cell", nargs=2, type=int, metavar=("ROW", "COLUMN"),
                         help="Uniformly sample the target in a one-based grid cell.")
     target.add_argument("--cycle-grid", action="store_true",
@@ -99,6 +98,10 @@ def main(argv=None):
         help="Attempt limit. Defaults to three per requested episode in a batch, or one for a bare run."
     )
     args = parser.parse_args(argv)
+    if args.task and args.legacy_task:
+        parser.error("Specify the task once, either positionally or with --task.")
+    task_name_arg = args.task or args.legacy_task or DEFAULT_TASK
+    task = TASKS[DEFAULT_TASK if task_name_arg == "pick-and-place" else task_name_arg]
     if args.grid_rows is not None and (not args.cycle_grid or not 1 <= args.grid_rows[0] <= args.grid_rows[1]):
         parser.error("--grid-rows requires --cycle-grid and 1 <= FIRST <= LAST.")
     task_name = args.task_name.strip()
@@ -113,7 +116,7 @@ def main(argv=None):
     if max_attempts < episodes:
         parser.error("--max-attempts must be at least --episodes.")
     try:
-        scene = CubeScene.from_file(args.scene) if args.scene else CubeScene()
+        scene = task.load_scene(args.scene)
         cells = None
         if args.target_position is not None:
             scene = scene.with_target_position(*args.target_position)
@@ -136,6 +139,8 @@ def main(argv=None):
         except (OSError, subprocess.CalledProcessError):
             parser.error("LeRobot conversion is unavailable. Set --lerobot-python or omit --convert.")
 
+    implementation = task.implementation()
+    TaskState = implementation.TaskState
     from core.simulator import Simulator
 
     data_root = Path("data")
@@ -145,7 +150,7 @@ def main(argv=None):
     sim = Simulator(capture_images=True, box_center=scene.tray_center)
 
     try:
-        collector = Collector(
+        collector = implementation.Collector(
             sim, scene=scene, task_name=task_name, recording_root=staging / "episodes",
             keep_failed=args.keep_failed,
             log_grasp_handoff=args.log_grasp_handoff,

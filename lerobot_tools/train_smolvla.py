@@ -1,4 +1,4 @@
-"""Fine-tune SmolVLA on a local pick-and-place LeRobot export."""
+"""Fine-tune SmolVLA on a local single-pick-and-place LeRobot export."""
 
 import argparse
 import json

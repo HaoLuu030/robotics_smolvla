@@ -1,14 +1,17 @@
-"""Load cube placements for the pick-and-place task."""
+"""Load tabletop layouts and optional robot tasks."""
 
 import json
 from dataclasses import dataclass, replace
 from math import isfinite
+from pathlib import Path
 
 import numpy as np
 
 from .config import BOX_CENTER, CUBE_SIZE, CUBE_X_RANGE, CUBE_Y_RANGE, TCP_OFFSET
 from .randomizer import DEFAULT_SPAWN_DISTRIBUTION, has_cube_clearance, sample_cube_positions
-from .config import ACTIVE_CUBE_INDICES, CUBE_NAMES, TARGET_CUBE_INDEX
+from .config import CUBE_NAMES, TARGET_CUBE_INDEX
+
+DEFAULT_SCENE_PATH = Path(__file__).resolve().with_suffix(".json")
 
 
 def parse_range(values, axis):
@@ -20,9 +23,54 @@ def parse_range(values, axis):
 
 
 @dataclass(frozen=True)
+class SceneTask:
+    type: str
+    objects: tuple[str, ...]
+    base: str | None = None
+
+    @classmethod
+    def from_scene(cls, data, cubes):
+        if "target" in data and "task" in data:
+            raise ValueError("Specify either task or the legacy target field.")
+        task = None
+        if "target" in data:
+            target = data["target"]
+            if not isinstance(target, str) or target not in cubes:
+                raise ValueError("The target must be one of the active cubes.")
+            task = cls("single-pick-and-place", (target,))
+        elif "task" in data:
+            task = cls.from_data(data["task"], cubes)
+
+        return task
+
+    @classmethod
+    def from_data(cls, data, cubes):
+        kind = data.get("type") if isinstance(data, dict) else None
+        if kind == "pick_to_tray":
+            kind = "single-pick-and-place"
+        if kind not in ("single-pick-and-place", "stack"):
+            raise ValueError("Task type must be single-pick-and-place or stack.")
+        fields = {"type", "objects", "base"} if kind == "stack" else {"type", "objects"}
+        if set(data) != fields:
+            raise ValueError(f"{kind} requires exactly {', '.join(sorted(fields))}.")
+        objects = data["objects"]
+        if (not isinstance(objects, list) or not 1 <= len(objects) <= len(CUBE_NAMES)
+                or any(not isinstance(name, str) or name not in cubes for name in objects)
+                or len(set(objects)) != len(objects)):
+            raise ValueError("Task objects must list one to four distinct active cubes.")
+        base = data.get("base")
+        if kind == "stack" and (len(objects) != 1 or not isinstance(base, str)
+                                or base not in cubes or base in objects):
+            raise ValueError("Stack requires one cube to move and a different active base cube.")
+        if kind == "single-pick-and-place" and len(objects) != 1:
+            raise ValueError("single-pick-and-place requires exactly one target cube.")
+        return cls(kind, tuple(objects), base)
+
+
+@dataclass(frozen=True)
 class CubeScene:
-    active_indices: tuple[int, ...] = ACTIVE_CUBE_INDICES
-    target_index: int = TARGET_CUBE_INDEX
+    active_indices: tuple[int, ...] = (TARGET_CUBE_INDEX,)
+    task: SceneTask | None = SceneTask("single-pick-and-place", (CUBE_NAMES[TARGET_CUBE_INDEX],))
     seed: int = 42
     fixed_positions: tuple[tuple[float, float, float], ...] | None = None
     tray_center: tuple[float, float] = BOX_CENTER
@@ -33,7 +81,19 @@ class CubeScene:
 
     target_cell_bounds: tuple[tuple[float, float], tuple[float, float]] | None = None
 
+    def __post_init__(self):
+        if self.task is not None and self.task.type == "single-pick-and-place":
+            if len(self.task.objects) != 1 or self.active_indices != (CUBE_NAMES.index(self.task.objects[0]),):
+                raise ValueError("single-pick-and-place requires the target as the only active cube.")
+
+    @property
+    def target_index(self):
+        if self.task is None or self.task.type != "single-pick-and-place" or len(self.task.objects) != 1:
+            raise ValueError("A single target requires a single-pick-and-place task with exactly one cube.")
+        return CUBE_NAMES.index(self.task.objects[0])
+
     def with_target_cell(self, grid_path, row, column):
+        _ = self.target_index
         with grid_path.open(encoding="utf-8") as stream:
             grid = json.load(stream)
         cell = next((cell for cell in grid["cells"]
@@ -48,17 +108,18 @@ class CubeScene:
         return replace(self, target_cell_bounds=(x_range, y_range), target_position=None)
 
     def with_target_position(self, x, y):
+        target_index = self.target_index
         if not self.x_range[0] <= x <= self.x_range[1] or not self.y_range[0] <= y <= self.y_range[1]:
             raise ValueError("Target cube position is outside the spawn bounds.")
         position = (x, y, CUBE_SIZE / 2)
         others = []
         if self.fixed_positions is not None:
             others = [p for i, p in zip(self.active_indices, self.fixed_positions, strict=True)
-                      if i != self.target_index]
+                      if i != target_index]
         if not has_cube_clearance(np.asarray(position[:2]), others, box_center=self.tray_center):
             raise ValueError("Target cube overlaps another cube or a reserved clearance area.")
         if self.fixed_positions is not None:
-            positions = tuple(position if i == self.target_index else p
+            positions = tuple(position if i == target_index else p
                               for i, p in zip(self.active_indices, self.fixed_positions, strict=True))
             return replace(self, fixed_positions=positions, target_cell_bounds=None)
         return replace(self, target_position=position, target_cell_bounds=None)
@@ -105,8 +166,9 @@ class CubeScene:
 
     @classmethod
     def from_data(cls, data):
-        if not isinstance(data, dict) or set(data) - {"target", "cubes", "seed", "tray", "spawn_bounds", "tcp_offset"}:
-            raise ValueError("A scene needs target and cubes, with optional seed, tray, spawn_bounds, and tcp_offset.")
+        fields = {"target", "task", "cubes", "seed", "tray", "spawn_bounds", "tcp_offset"}
+        if not isinstance(data, dict) or set(data) - fields:
+            raise ValueError("A scene needs cubes and may include task, seed, tray, spawn_bounds, and tcp_offset.")
 
         # Older scenes may contain a legacy target-only limit. All cubes now share X and Y.
         bounds = data.get("spawn_bounds", {})
@@ -125,7 +187,6 @@ class CubeScene:
                 or any(type(value) not in (int, float) or not isfinite(value) for value in tcp_offset)):
             raise ValueError("TCP offset needs three finite coordinates [x, y, z] in meters in the gripper frame.")
 
-        target = data.get("target")
         cubes = data.get("cubes")
         if not isinstance(cubes, (list, dict)) or not cubes:
             raise ValueError("Specify cubes as a list of names or a mapping from names to [x, y].")
@@ -133,12 +194,9 @@ class CubeScene:
             raise ValueError(f"Cube names must be one of {', '.join(CUBE_NAMES)}.")
         if len(set(cubes)) != len(cubes):
             raise ValueError("Each cube may only be listed once.")
-        if not isinstance(target, str) or target not in cubes:
-            raise ValueError("The target must be one of the active cubes.")
-
-        target_index = CUBE_NAMES.index(target)
+        task = SceneTask.from_scene(data, cubes)
         active_indices = tuple(i for i, name in enumerate(CUBE_NAMES) if name in cubes)
-        scene_options = dict(active_indices=active_indices, target_index=target_index,
+        scene_options = dict(active_indices=active_indices, task=task,
                              tray_center=tray_center, x_range=x_range, y_range=y_range,
                              tcp_offset=tuple(tcp_offset))
         if isinstance(cubes, list):

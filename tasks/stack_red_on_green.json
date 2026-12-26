@@ -1,0 +1,5 @@
+{
+  "type": "stack",
+  "objects": ["red"],
+  "base": "green"
+}

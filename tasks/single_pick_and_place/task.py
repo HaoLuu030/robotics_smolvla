@@ -25,7 +25,7 @@ from core.motion import move_to_joint_configuration, settle_tcp
 from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION
 from core.recorder import EpisodeRecorder
 from core.scene import CubeScene
-from ...controller import Controller, quintic_progress
+from data_collector.controller import Controller, quintic_progress
 from .config import (
     APPROACH_HEIGHT,
     APPROACH_HEIGHT_END_RADIUS,

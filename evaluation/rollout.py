@@ -15,10 +15,9 @@ from core.config import CUBE_SIZE, DEFAULT_TASK_NAME, HOME_JOINTS, POSITION_TOLE
 from core.episode import initialize_scene
 from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
 from core.recorder import EpisodeRecorder
-from core.scene import CubeScene
+from core.scene import DEFAULT_SCENE_PATH
+from tasks.registry import DEFAULT_TASK, TASKS
 from lerobot_tools.inference import BASE_MODEL_ID, SmolVLAInference, resolve_checkpoint
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def released_in_tray(simulator, cube_index):
@@ -142,7 +141,8 @@ def ema_alpha_value(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkpoint", help=f"Local checkpoint, its pretrained_model directory, or {BASE_MODEL_ID}")
-    parser.add_argument("--scene", type=Path, default=PROJECT_ROOT / "my_scene.json")
+    parser.add_argument("--task", choices=TASKS, default=DEFAULT_TASK)
+    parser.add_argument("--scene", type=Path, help="Override the saved task scene.")
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--target-position", nargs=2, type=float, metavar=("X", "Y"),
                         help="Fixed target cube spawn coordinates in meters")
@@ -164,7 +164,8 @@ def main(argv=None):
     parser.add_argument("--record-dir", type=Path, help="Save the live rollout as a raw episode")
     args = parser.parse_args(argv)
     try:
-        scene = CubeScene.from_file(args.scene)
+        task = TASKS[args.task]
+        scene = task.load_scene(args.scene or task.default_scene(DEFAULT_SCENE_PATH))
         if args.target_position is not None:
             scene = scene.with_target_position(*args.target_position)
         elif args.target_cell is not None:

@@ -1,4 +1,4 @@
-"""Settings for the pick-and-place task."""
+"""Settings for the single-pick-and-place task."""
 
 APPROACH_HEIGHT = 0.07
 APPROACH_POSITION_TOLERANCE = 0.007  # m

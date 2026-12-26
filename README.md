@@ -2,7 +2,7 @@
 
 A robotics simulation and data collection project using the SO101 robotic arm, NVIDIA Isaac Sim, and the Hugging Face LeRobot ecosystem.
 
-The workflow is to preview and save a tabletop layout, collect pick-and-place episodes, fine-tune SmolVLA on the exported dataset, then evaluate the learned policy in Isaac Sim.
+The workflow is to preview and save a tabletop layout, collect single-pick-and-place episodes, fine-tune SmolVLA on the exported dataset, then evaluate the learned policy in Isaac Sim.
 
 ## Workflow
 
@@ -64,120 +64,66 @@ For SmolVLA training and evaluation, also install the SmolVLA extra.
 
 ## 1. Preview and save a scene
 
-Run the following commands from the project root with the Isaac Sim Conda environment active. Coordinates are tabletop **X Y in meters**.
+Run these commands from the project root with `so101-isaac` active. Close Isaac Sim after each preview.
 
-| Command | What it does |
-|---|---|
-| `python scripts/view_spawn_bounds.py view` | Opens the saved layout in Isaac Sim and stays open until you close the window. |
-| `python scripts/view_spawn_bounds.py view --show-home-clearance` | Overlays the nominal robot home clearance ring for visual inspection. |
-| `python scripts/view_spawn_bounds.py view --show-tcp` | Shows a pink sphere at the gripper's tool center point (TCP), which follows the gripper as it moves. |
-| `python scripts/view_spawn_bounds.py view --tcp 0 0.015 0.02` | Previews a custom TCP offset in the gripper frame. Move `TcpMarker` in the Stage and click **Save TCP point** to save the calibration to the scene. |
-| `python scripts/view_spawn_bounds.py save --tcp 0 0.015 0.02` | Saves the TCP offset directly to the scene JSON, for subsequent scene previews and episode collection. |
-| `python scripts/view_spawn_bounds.py view --tray 0.32 0.15` | Previews a different tray position for this session. |
-| `python scripts/view_spawn_bounds.py save --tray 0.32 0.15` | Saves the tray position to `my_scene.json` and preserves the cube settings and seed. |
+### Preview a scene
 
-Use `--scene PATH` with either command to select another scene file. Use `--cube X Y` to place just the scene's target cube at a fixed position. In the viewport, the blue rectangle shows the shared spawn area for every cube.
+**Generic scene**
 
-### Change the spawn bounds
-
-Pass `--x-range MIN MAX` or `--y-range MIN MAX` to change the limits in meters. Each option can be set on its own.
+Open the layout in `core/scene.json`.
 
 ```bash
-python scripts/view_spawn_bounds.py view --x-range 0.18 0.28 --y-range -0.12 0.12
-python scripts/view_spawn_bounds.py save --x-range 0.18 0.28 --y-range -0.12 0.12
+python scripts/scene.py view
 ```
 
-`save` stores these values under `spawn_bounds` in the scene JSON. Preview and collection use the same bounds and clearance checks. Existing fixed cubes must fit within the edited area. Older scene files still load, and saving them removes the legacy target-only limit.
+**Task scene**
 
-### Edit the scene JSON directly
-
-Use a list of cube names for randomized placement. This example activates a single red cube:
-
-```json
-{
-  "target": "red",
-  "cubes": ["red"],
-  "seed": 42,
-  "tray": [0.32, 0.15]
-}
-```
-
-For fixed positions, map each cube name to its `[x, y]` coordinates and omit `seed`:
-
-```json
-{
-  "target": "red",
-  "cubes": {"red": [0.219, -0.07], "blue": [0.18, -0.11]},
-  "tray": [0.32, 0.15]
-}
-```
-
-The default cube-center bounds are **X 0.170 to 0.250 m** and **Y −0.130 to +0.130 m**. When the `tray` field is omitted, the tray center defaults to `[0.32, 0.125]`.
-
-The current `my_scene.json` activates only the red cube, sets the tray center to `[0.15, 0.20]`, uses X `[0.13, 0.28]` and Y `[-0.13, 0.20]`, and stores `tcp_offset: [0.0, 0.015, 0.025]`. The optional `tcp_offset` field contains three finite coordinates in meters relative to the gripper frame. Scenes without it use `[0.0, 0.015, 0.02]` from `core/config.py`. Collection and single-rollout evaluation apply the scene calibration during initialization. Preview the saved layout before collecting a batch.
-
-### Understand spawn sampling
-
-Randomized scenes use **normal sampling** by default. Each axis is centered at the midpoint of its saved range, with a standard deviation of one-sixth of that range. Samples outside the saved bounds or inside a clearance area are rejected. The local plot at `data/spawn_distribution_300.png`, if present, illustrates this approach with 300 accepted samples.
-
-For a quick comparison of uniform, normal, beta, stratified, and mixture sampling, see [spawn_sampling.txt](spawn_sampling.txt).
-
-### Preview and save an evaluation grid
-
-Open the grid in Isaac Sim before saving it:
+Preview single pick and place. The legend shows the target cube, which defaults to red.
 
 ```bash
-python scripts/grid_spawner.py view
+python scripts/scene.py view --task single-pick-and-place
 ```
 
-The default grid has **5 rows along Y and 5 columns along X**. The preview shows the cell boundaries and stays open until you close Isaac Sim.
+### Edit a scene
 
-Use the same grid options in both commands to save the layout you previewed:
+Use `--help` to see the available edits. Include `--task` to see options specific to that task.
 
 ```bash
-python scripts/grid_spawner.py view --rows 4 --columns 6
-python scripts/grid_spawner.py save --rows 4 --columns 6 --output grid_spawns.json
+python scripts/scene.py view --help
+python scripts/scene.py view --task single-pick-and-place --help
 ```
 
-Both commands read `my_scene.json` by default and accept `--scene PATH` for another scene. Only `save` writes the JSON. The file contains grid edges, the tray position, and the target color. Every cell has one-based row and column IDs and its own `x_range` and `y_range` in meters. This includes cells that overlap the tray, so the benchmark runner can generate positions and apply clearance checks at evaluation time. The existing `grid_spawns.json` is a 5-row × 3-column snapshot with Y bounds `[-0.12, 0.20]`. Regenerate it after adjusting the scene when you want the grid to match the new bounds.
+Add the options you want to `view` and preview the changes in Isaac Sim.
 
+### Save the scene
 
-Grid cell numbers are **1-indexed**. Row 1 starts at the minimum Y coordinate and column 1 starts at the minimum X coordinate. Rows increase along +Y and columns increase along +X.
+Once you’re happy with the preview, replace `view` with `save` and repeat the edits you want to keep. For example, to save a single pick-and-place scene with a green cube:
 
-For the saved 5-row × 3-column grid, each entry below is `(row, column)`.
-
-```text
-          +Y
-           ^
-Row 5    (5,1)  (5,2)  (5,3)
-Row 4    (4,1)  (4,2)  (4,3)
-Row 3    (3,1)  (3,2)  (3,3)
-Row 2    (2,1)  (2,2)  (2,3)
-Row 1    (1,1)  (1,2)  (1,3)  --> +X
-         min X
+```bash
+python scripts/scene.py save --task single-pick-and-place --target green
 ```
 
-Cell `(1, 1)` is at the minimum-X, minimum-Y corner of the spawn bounds. The diagram uses world coordinates.
+- `--task single-pick-and-place` saves the layout and task settings to `tasks/single_pick_and_place/scene.json`. The collector, rollout, and grid spawner use this file by default.
+- `--target green` selects green as the only cube to spawn and pick.
+
+To save the generic layout in `core/scene.json`, omit both options. Use `--output PATH` to save a separate copy.
 
 ## 2. Collect an episode
 
-Collect one successful pick-and-place episode using the saved scene:
-
 ```bash
-python -m data_collector.collector pick-and-place \
-    --scene my_scene.json \
-    --task-name "Pick up the red cube and place it in the box" \
-    --episodes 1
+python -m data_collector.collector --task single-pick-and-place --episodes 1
 ```
 
-If you change the target color, update `--task-name` to match. The collector uses the saved tray position as the drop-off target. Omit `--scene` to use a randomized four-cube scene with red as the target and seed 42.
+The collector, rollout, and grid spawner use the saved task scene unless you pass `--scene PATH`. Before the first save, the collector uses one randomized target cube and the other commands use `core/scene.json`. A layout without a task gets its target from `tasks/single_pick_and_place/task_environment.json`. Existing inline tasks, legacy `target` fields, and positional collector task names still work.
+
+If you change the target color, update `--task-name` to match.
 
 Pass `--distribution uniform` to sample evenly across the bounds before clearance checks, or `--distribution normal` to explicitly select the default. Scenes with fixed cube coordinates use those coordinates. Each randomized recording saves the distribution in its metadata.
 
 To collect at a specific target cube position, pass its X and Y coordinates in meters:
 
 ```bash
-python -m data_collector.collector --scene my_scene.json --target-position 0.22 0.0 --episodes 1
+python -m data_collector.collector --task single-pick-and-place --target-position 0.22 0.0 --episodes 1
 ```
 
 The target uses this position for every attempt. Other active cubes retain their scene settings, including the selected `--distribution` for randomized cubes. The position must satisfy the scene's spawn bounds and clearance checks. Omit `--target-position` to resume ordinary scene sampling.
@@ -185,14 +131,14 @@ The target uses this position for every attempt. Other active cubes retain their
 To collect additional demonstrations in a specific evaluation cell, use its one-based row and column from the saved grid:
 
 ```bash
-python -m data_collector.collector --scene my_scene.json --grid grid_spawns.json --target-cell 2 3 --episodes 20
+python -m data_collector.collector --task single-pick-and-place --grid grid_spawns.json --target-cell 2 3 --episodes 20
 ```
 
 The target is sampled uniformly within that cell on each attempt, subject to clearance checks. Other cubes retain their scene settings and sampling distribution. Use the same grid as your evaluation, and ensure the selected cell fits within the scene bounds. `--target-cell` and `--target-position` are mutually exclusive. The rollout command also accepts `--target-cell` and `--grid`.
 
 Increase `--episodes` for a larger batch. When you specify this option, the collector allows up to three attempts per requested success by default. Set `--max-attempts` to change the total limit. A bare run without `--episodes` defaults to one attempt. An attempt succeeds when the selected cube finishes inside the tray and the arm returns home.
 
-### Expert pick-and-place sequence
+### Expert single-pick-and-place sequence
 
 The scripted expert uses inverse kinematics (IK) to generate joint targets for the gripper's tool center point (TCP). The same scene initialization is used for collection and policy rollout.
 
@@ -209,7 +155,7 @@ The scripted expert uses inverse kinematics (IK) to generate joint targets for t
 
 ### Motion settings
 
-Task-specific settings are in [`data_collector/tasks/pick_and_place/config.py`](data_collector/tasks/pick_and_place/config.py). Heights and distances are in meters in the code.
+Task-specific settings are in [`tasks/single_pick_and_place/config.py`](tasks/single_pick_and_place/config.py). Heights and distances are in meters in the code.
 
 | Setting | Current value | Purpose |
 |---|---:|---|
@@ -246,7 +192,7 @@ Shared IK settings are in [`core/config.py`](core/config.py). Cartesian movement
 Use a fixed target position to reproduce a difficult spawn, and enable approach-to-descent logging:
 
 ```bash
-python -m data_collector.collector --scene my_scene.json \
+python -m data_collector.collector --task single-pick-and-place \
     --target-position 0.279 0.0 --episodes 1 --max-attempts 1 \
     --log-grasp-handoff
 ```
@@ -369,7 +315,7 @@ To evaluate the original pretrained SmolVLA weights before fine-tuning, run:
 
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.rollout lerobot/smolvla_base \
-    --scene my_scene.json \
+    --task single-pick-and-place \
     --target-position 0.26 -0.0953 \
     --task-name "Pick up the red cube and place it in the box" \
     --record-dir outputs/rollouts/smolvla-base/episodes
@@ -382,7 +328,7 @@ To evaluate a fine-tuned checkpoint, run:
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.rollout \
     outputs/train/so101-smoke/checkpoints/last/pretrained_model \
-    --scene my_scene.json \
+    --task single-pick-and-place \
     --task-name "Pick up the red cube and place it in the box" \
     --record-dir outputs/rollouts/so101-smoke/episodes
 ```
@@ -447,6 +393,7 @@ robotics_smolvla/
 ├── core/
 │   ├── config.py          # Shared robot and workspace settings
 │   ├── simulator.py       # Isaac Sim wrapper
+│   ├── scene.json         # Reusable tabletop layout
 │   ├── scene.py           # Scene configuration and cube positions
 │   ├── randomizer.py      # Cube placement and clearance checks
 │   ├── episode.py         # Home-before-spawn initialization
@@ -454,11 +401,12 @@ robotics_smolvla/
 │   └── recorder.py        # Raw episode recording
 ├── data_collector/
 │   ├── collector.py       # Collection CLI and batch loop
-│   ├── controller.py      # Scripted expert IK controller
-│   └── tasks/
-│       └── pick_and_place/ # Expert state machine and motion settings
+│   └── controller.py      # Scripted expert IK controller
+├── tasks/
+│   ├── registry.py        # Shared task selection
+│   └── single_pick_and_place/ # Task settings and collector implementation
 ├── scripts/
-│   ├── view_spawn_bounds.py  # Preview and save scene layouts
+│   ├── scene.py         # Preview and save scene layouts
 │   ├── grid_spawner.py       # Preview and save evaluation grid bounds
 │   └── append_episodes.py     # Append successful raw recordings to a batch
 ├── lerobot_tools/
@@ -473,7 +421,6 @@ robotics_smolvla/
 │   └── benchmark.py          # Paired stratified checkpoint evaluation
 ├── grid_spawns.json           # Saved evaluation grid
 ├── spawn_sampling.txt         # Sampling distribution notes
-├── my_scene.json              # Local pick-and-place scene
 ├── so101-tabletop-isaac/    # Git submodule
 ├── environment.yml
 ├── requirements.txt

@@ -11,8 +11,9 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import CUBE_NAMES
-from core.scene import CubeScene
-from scripts.view_spawn_bounds import PROJECT_ROOT, save_scene, view_scene
+from core.scene import DEFAULT_SCENE_PATH
+from tasks.registry import DEFAULT_TASK, TASKS
+from scripts.scene import PROJECT_ROOT, save_scene, view_scene
 
 
 def make_grid(scene, rows, columns):
@@ -79,7 +80,8 @@ def main(argv=None):
     modes = parser.add_subparsers(dest="mode", required=True)
     for mode, help_text in (("view", "Show the grid in Isaac Sim"), ("save", "Write the grid to JSON")):
         command = modes.add_parser(mode, help=help_text)
-        command.add_argument("--scene", type=Path, default=PROJECT_ROOT / "my_scene.json")
+        command.add_argument("--task", choices=TASKS, default=DEFAULT_TASK)
+        command.add_argument("--scene", type=Path, help="Override the saved task scene.")
         command.add_argument("--rows", type=positive_int, default=5, help="Cells along Y (default: 5)")
         command.add_argument("--columns", type=positive_int, default=5, help="Cells along X (default: 5)")
         if mode == "save":
@@ -88,11 +90,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     try:
-        scene = CubeScene.from_file(args.scene)
+        task = TASKS[args.task]
+        scene_path = args.scene or task.default_scene(DEFAULT_SCENE_PATH)
+        scene = task.load_scene(scene_path)
         grid = make_grid(scene, args.rows, args.columns)
         if args.mode == "save":
             output = args.output.resolve()
-            if output == args.scene.resolve():
+            if output == scene_path.resolve():
                 parser.error("--output must be separate from the scene file")
             save_scene(output, grid)
             print(f"Saved grid to {output}")
@@ -102,7 +106,7 @@ def main(argv=None):
     summary = f"{args.rows} × {args.columns} grid: {len(grid['cells'])} cells"
     print(summary, flush=True)
     if args.mode == "view":
-        view_scene(scene, None, draw_overlay=partial(draw_grid, grid=grid),
+        view_scene(scene, None, show_spawn_bounds=True, draw_overlay=partial(draw_grid, grid=grid),
                    overlay_labels=(summary,))
 
 
