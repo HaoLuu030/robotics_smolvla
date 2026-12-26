@@ -8,7 +8,7 @@ The workflow is to preview and save a tabletop layout, collect single-pick-and-p
 
 1. [Preview and save a scene](#1-preview-and-save-a-scene), including cube spawn bounds, tray position, and gripper TCP calibration.
 2. [Collect expert demonstrations](#2-collect-your-first-dataset) and export successful episodes to LeRobot v3.0.
-3. [Fine-tune SmolVLA](#3-fine-tune-smolvla) or resume from a saved training checkpoint.
+3. [Fine-tune a LeRobot policy](#3-fine-tune-a-lerobot-policy) or resume from a saved training checkpoint.
 4. [Evaluate your policy](#4-evaluate-your-policy) with individual rollouts and paired grid benchmarks.
 
 ## Setup
@@ -192,30 +192,53 @@ batch=data/single-pick-and-place/OLD_BATCH
   --output "$batch/lerobot_combined" "$batch"/episodes/episode_*
 ```
 
-## 3. Fine-tune SmolVLA
+## 3. Fine-tune a LeRobot policy
 
-Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot). Run the commands below from the project root.
+The project’s launcher runs [`lerobot.scripts.lerobot_train`](https://github.com/huggingface/lerobot/blob/main/src/lerobot/scripts/lerobot_train.py) from the installed LeRobot package, so training uses the same code as LeRobot’s own command-line tool. The launcher checks the dataset and passes the model, camera mappings, and output directory to LeRobot.
 
-### Fine-tune your first SmolVLA policy
+```bash
+.venv/so101-lerobot/bin/python -m lerobot_tools.train \
+  <dataset> --task <task-name> --model <owner/model> \
+  --steps <steps> --batch-size <batch-size>
+```
 
-Fine-tune SmolVLA on your demonstrations so it can learn to pick up the cube and place it in the tray. The launcher uses LeRobot’s training modules, loads the pretrained SmolVLA model, and maps the `front` and `wrist` cameras to its inputs.
+Run the command from the project root. Replace `<dataset>` with the batch folder or its `lerobot/` directory. Use the same registered task name you passed to the collector. If you omit `--task` or `--model`, the launcher defaults to `single-pick-and-place` and `lerobot/smolvla_base`, respectively.
 
-Pass the batch folder or the LeRobot export directory. Replace the example path with your own. Older batches directly under `data/` also work.
+To select a pretrained policy, copy its full `owner/model` ID from the [LeRobot model list](https://huggingface.co/lerobot/models). Check the model card for required dependencies and input features.
+
+### Example with SmolVLA
+
+This example fine-tunes SmolVLA on the 50-episode dataset from [Section 2](#2-collect-your-first-dataset). Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot) and replace the example batch path with yours.
 
 ```bash
 .venv/so101-lerobot/bin/python -m lerobot_tools.train \
   data/single-pick-and-place/20_12_2026_50ep \
-  --task single-pick-and-place --model lerobot/smolvla_base \
+  --task single-pick-and-place \
+  --model lerobot/smolvla_base \
   --steps 20000 --batch-size 4
 ```
 
-The defaults are `single-pick-and-place` and `lerobot/smolvla_base`. To select another pretrained policy, copy its full `owner/model` ID from the [LeRobot model list](https://huggingface.co/lerobot/models) into `--model`. Check the model card for compatibility with the SO-101 dataset and the task’s camera mapping. The evaluation commands below use SmolVLA.
+For this task, the launcher maps the `front` and `wrist` cameras to `camera1` and `camera2`. Training uses CUDA by default. LeRobot saves a checkpoint every 1,000 steps and at the end.
 
-The launcher prints the run directory. By default it uses `outputs/train/so101_<model>_<task>_<episode_count>ep` with the model name after the slash and the episode count from `meta/info.json`. This example creates `outputs/train/so101_smolvla_base_single-pick-and-place_50ep`. Repeat runs get suffixes such as `_2`. Use `--output-dir` to choose a new directory yourself.
+### Where training saves checkpoints
 
-Add `--dry-run` to check the dataset metadata and print the training command. The previous `lerobot_tools/train_smolvla.py` entry point still works.
+Each run gets its own directory directly under `outputs/train/`. The launcher prints the path when training starts.
 
-Training uses CUDA by default. LeRobot saves a checkpoint every 1,000 steps and at the end.
+```text
+outputs/train/so101_<model>_<task>_<episode_count>ep/
+```
+
+| Part | How the launcher chooses it | Example |
+|---|---|---|
+| `model` | The part of the model ID after `/` | `smolvla_base` |
+| `task` | The registered name selected with `--task` | `single-pick-and-place` |
+| `episode_count` | `total_episodes` in the export’s `meta/info.json` | `50` |
+
+The example above creates `outputs/train/so101_smolvla_base_single-pick-and-place_50ep/`. If that directory already exists, the launcher tries `_2`, then `_3`, and so on.
+
+The count comes from the selected export. If you append 10 episodes to the original batch and train on the combined export, the run name ends in `_60ep`.
+
+To choose your own path, add `--output-dir outputs/train/my-run`. Use a new directory outside the dataset export. Add `--dry-run` to check the dataset metadata and preview the training command, including the output path.
 
 ### Resume training from a checkpoint
 
