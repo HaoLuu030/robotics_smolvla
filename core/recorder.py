@@ -10,13 +10,14 @@ from PIL import Image
 
 class EpisodeRecorder:
 
-    def __init__(self, root_dir="data/episodes", fps=30, *, keep_failed=True):
+    def __init__(self, root_dir="data/episodes", fps=30, *, keep_failed=True, save_images=True):
 
         self.root_dir = Path(root_dir)
         self.root_dir.mkdir(parents=True, exist_ok=True)
 
         self.fps = float(fps)
         self.keep_failed = keep_failed
+        self.save_images = save_images
 
         if self.fps <= 0:
             raise ValueError("FPS must be positive.")
@@ -48,7 +49,7 @@ class EpisodeRecorder:
         # Create camera directories
         self.image_dirs = {}
 
-        for camera in initial_images:
+        for camera in initial_images if self.save_images else ():
 
             image_dir = (
                 self.episode_dir / "images" / camera
@@ -119,6 +120,8 @@ class EpisodeRecorder:
         )       
 
         # Save camera images
+        if not self.save_images:
+            return
         if set(images) != set(self.image_dirs):
             raise ValueError("Camera set changed during recording.")
 

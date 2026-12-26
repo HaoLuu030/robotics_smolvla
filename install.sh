@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # Define environment location
-ENV_PATH="$HOME/miniconda3/envs/robotics_smolvla"
+ENV_PATH="$HOME/miniconda3/envs/so101-isaac"
 
 # Check prerequisites
 command -v conda >/dev/null || {

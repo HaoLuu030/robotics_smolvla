@@ -142,6 +142,8 @@ def main(argv=None):
     parser.add_argument("--task-name", default=DEFAULT_TASK_NAME)
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
     parser.add_argument("--output-dir", type=Path, required=True, help="New benchmark output directory")
+    parser.add_argument("--no-save-images", action="store_true",
+                        help="Skip saving camera frames while retaining rollout data and metrics")
     args = parser.parse_args(argv)
     try:
         scene, grid = load_grid(args.grid, args.rows, args.columns)
@@ -167,7 +169,7 @@ def main(argv=None):
                     "simulator_seed": args.simulator_seed, "policy_seed": args.policy_seed,
                     "task_name": args.task_name, "max_steps": args.max_steps,
                     "success_hold_steps": args.success_hold_steps, "require_home": args.require_home,
-                    "ema_alpha": args.ema_alpha}
+                    "ema_alpha": args.ema_alpha, "save_images": not args.no_save_images}
         (args.output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
         if not trials:
             raise ValueError("No valid spawn cells found.")
@@ -183,6 +185,7 @@ def main(argv=None):
                     policy_seed=args.policy_seed, max_steps=args.max_steps,
                     success_hold_steps=args.success_hold_steps, require_home=args.require_home,
                     ema_alpha=args.ema_alpha,
+                    save_images=not args.no_save_images,
                     record_dir=args.output_dir / f"checkpoint_{index:02d}" / trial["trial_id"],
                 )
                 results.append({"checkpoint": str(checkpoint), **trial, **result,

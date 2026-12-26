@@ -37,7 +37,7 @@ def released_in_tray(simulator, cube_index):
 def run_rollout(simulator, policy, scene, *, task_name=DEFAULT_TASK_NAME, simulator_seed=42,
                 randomizer_seed=None, policy_seed=42, distribution=DEFAULT_SPAWN_DISTRIBUTION,
                 max_steps=900, success_hold_steps=10, require_home=False, record_dir=None,
-                ema_alpha=1.0):
+                ema_alpha=1.0, save_images=True):
     if max_steps < 1 or success_hold_steps < 1:
         raise ValueError("Step limits must be positive.")
     if not 0.0 < ema_alpha <= 1.0:
@@ -49,7 +49,8 @@ def run_rollout(simulator, policy, scene, *, task_name=DEFAULT_TASK_NAME, simula
     images = simulator.get_camera_images()
     recorder = None
     if record_dir is not None:
-        recorder = EpisodeRecorder(record_dir, fps=simulator.env.envs[0].fps)
+        recorder = EpisodeRecorder(record_dir, fps=simulator.env.envs[0].fps,
+                                   save_images=save_images)
         recorder.start_episode(
             observation, images,
             {**metadata, "source": "policy_rollout", "policy_seed": policy_seed,

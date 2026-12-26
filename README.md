@@ -13,66 +13,53 @@ The workflow is to preview and save a tabletop layout, collect pick-and-place ep
 
 ## Setup
 
-- Compatible NVIDIA GPU and driver
-- Conda or Miniconda
-- Git
-- Git LFS
-- Sufficient disk space for Isaac Sim and its dependencies
+The project uses two Python environments. Set up `so101-isaac` first. If you only need simulation and data collection, you can stop after step 2.
 
-Install the required system packages on a compatible Ubuntu system:
+| Environment | Use it for | How to run commands |
+|---|---|---|
+| `so101-isaac` | Scene setup, simulation and data collection | Activate the Conda environment and run `python` |
+| `so101-lerobot` | Dataset export, SmolVLA training and evaluation | Run `.venv/so101-lerobot/bin/python` from the project root |
+
+### 1. Install prerequisites and clone the repository
+
+On Ubuntu, you’ll need a compatible NVIDIA GPU and driver, enough disk space for Isaac Sim and its dependencies, and Conda available in your shell. The installer creates the environment under `$HOME/miniconda3/envs`.
+
+Install Git, Git LFS and the required system libraries, then clone the repository with its submodules.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y \
-    git \
-    git-lfs \
-    libxt6 \
-    libopengl0 \
-    libglu1-mesa
-```
-
-Initialize Git LFS:
-
-```bash
+sudo apt-get install -y git git-lfs libxt6 libopengl0 libglu1-mesa
 git lfs install
-```
-
-### Install the project
-
-Clone the repository, including its submodules:
-
-```bash
 git clone --recurse-submodules https://github.com/HAOLUU030/robotics_smolvla.git
 cd robotics_smolvla
 ```
 
-Run the installation script:
+### 2. Set up `so101-isaac`
+
+From the project root, run the installer and activate the Conda environment.
 
 ```bash
 bash install.sh
+conda activate "$HOME/miniconda3/envs/so101-isaac"
 ```
 
-Activate the environment:
+The installer creates `so101-isaac`, installs CUDA-enabled PyTorch and the simulation dependencies, then checks package compatibility and GPU access.
+
+### 3. Set up `so101-lerobot`
+
+Keep `so101-isaac` active and run the following commands from the project root. The `--system-site-packages` flag lets the LeRobot virtual environment inherit packages from `so101-isaac` so evaluation can run Isaac Sim and SmolVLA together.
+
+For dataset export, create the virtual environment and install LeRobot with the dataset extra.
 
 ```bash
-conda activate "$HOME/miniconda3/envs/robotics_smolvla"
+python -m venv --system-site-packages .venv/so101-lerobot
+.venv/so101-lerobot/bin/python -m pip install 'lerobot[dataset]==0.7.1'
 ```
 
-The installation script creates an isolated Conda environment, installs CUDA-enabled PyTorch, installs the simulation dependencies, and checks dependency consistency and GPU availability.
-
-The automated installation procedure has not yet been validated through a complete clean installation.
-
-### Verify the environment
+For SmolVLA training and evaluation, also install the SmolVLA extra.
 
 ```bash
-python --version
-python -m pip check
-```
-
-Verify GPU accessibility:
-
-```bash
-python -c "import torch; print(torch.__version__); print(torch.version.cuda); print(torch.cuda.is_available())"
+.venv/so101-lerobot/bin/python -m pip install 'lerobot[dataset,smolvla]==0.7.1'
 ```
 
 ## 1. Preview and save a scene
@@ -309,18 +296,13 @@ Replace the placeholders with your actual batch folder names. The command copies
 
 ### Export a batch to LeRobot
 
-Set up the converter once from the Isaac Sim Conda environment:
-
-```bash
-python -m venv --system-site-packages .venv/lerobot
-.venv/lerobot/bin/python -m pip install 'lerobot[dataset]==0.7.1'
-```
+Install the dataset extra as described in [Setup step 3](#3-set-up-so101-lerobot).
 
 For a regular raw batch, export to its `lerobot/` directory. Replace `OLD_BATCH` with the actual directory name:
 
 ```bash
 batch=data/OLD_BATCH
-.venv/lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
+.venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
     --output "$batch/lerobot" \
     "$batch"/episodes/episode_*
 ```
@@ -331,7 +313,7 @@ After appending, export the combined raw batch to a new directory. The converter
 
 ```bash
 batch=data/OLD_BATCH
-.venv/lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
+.venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
     --output "$batch/lerobot_combined" \
     "$batch"/episodes/episode_*
 ```
@@ -340,16 +322,12 @@ Use a fresh output path for each rebuild. An earlier LeRobot export remains a sn
 
 ## 3. Fine-tune SmolVLA
 
-With the converter environment set up, install the training extra:
-
-```bash
-.venv/lerobot/bin/python -m pip install 'lerobot[dataset,smolvla]==0.7.1'
-```
+Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot).
 
 Run a one-step smoke test from the project root on a machine with CUDA available. Replace the batch path with your own export:
 
 ```bash
-.venv/lerobot/bin/python lerobot_tools/train_smolvla.py data/14_12_2026_20ep \
+.venv/so101-lerobot/bin/python lerobot_tools/train_smolvla.py data/14_12_2026_20ep \
     --output-dir outputs/train/so101-smoke --steps 1 --batch-size 1
 ```
 
@@ -363,7 +341,7 @@ The 50-episode uniform dataset contains 28,325 frames. At batch size 4, approxim
 
 ```bash
 set -o pipefail
-.venv/lerobot/bin/python -u -m lerobot_tools.resume_smolvla \
+.venv/so101-lerobot/bin/python -u -m lerobot_tools.resume_smolvla \
     --config_path=outputs/train/so101_50_ep_uniform/checkpoints/020000/pretrained_model/train_config.json \
     --resume=true \
     --steps=70820 \
@@ -385,12 +363,12 @@ The local run reached step **70,820**, with its final model saved under `outputs
 
 ## 4. Run a single SmolVLA rollout
 
-Use the `.venv/lerobot` environment with the SmolVLA extra installed. It inherits the Isaac Sim dependencies from the Conda environment used to create it.
+Use the `.venv/so101-lerobot` environment with the SmolVLA extra installed. It inherits the Isaac Sim dependencies from the Conda environment used to create it.
 
 To evaluate the original pretrained SmolVLA weights before fine-tuning, run:
 
 ```bash
-.venv/lerobot/bin/python -m evaluation.rollout lerobot/smolvla_base \
+.venv/so101-lerobot/bin/python -m evaluation.rollout lerobot/smolvla_base \
     --scene my_scene.json \
     --target-position 0.26 -0.0953 \
     --task-name "Pick up the red cube and place it in the box" \
@@ -402,7 +380,7 @@ The base model is downloaded from Hugging Face on first use, along with its orig
 To evaluate a fine-tuned checkpoint, run:
 
 ```bash
-.venv/lerobot/bin/python -m evaluation.rollout \
+.venv/so101-lerobot/bin/python -m evaluation.rollout \
     outputs/train/so101-smoke/checkpoints/last/pretrained_model \
     --scene my_scene.json \
     --task-name "Pick up the red cube and place it in the box" \
@@ -426,7 +404,7 @@ A placement is confirmed when the cube is inside the tray, near its floor, and s
 Compare checkpoints on the same stratified spawn positions, with two maximin-sampled spawns per valid cell:
 
 ```bash
-.venv/lerobot/bin/python -m evaluation.benchmark \
+.venv/so101-lerobot/bin/python -m evaluation.benchmark \
     outputs/train/so101_50_ep_uniform/checkpoints/015000/pretrained_model \
     outputs/train/so101_50_ep_uniform/checkpoints/020000/pretrained_model \
     --grid grid_spawns.json --rows 5 --columns 3 --spawns-per-cell 2 \
@@ -455,8 +433,8 @@ The final 70,820-step checkpoint also has a recorded successful single rollout a
 To publish a formatted batch as a **new private dataset**, sign in with a write token and choose an unused repository name. Upload only the batch's `lerobot/` directory:
 
 ```bash
-.venv/lerobot/bin/hf auth login
-.venv/lerobot/bin/hf upload YOUR_USERNAME/so101-pick-place-batch \
+.venv/so101-lerobot/bin/hf auth login
+.venv/so101-lerobot/bin/hf upload YOUR_USERNAME/so101-pick-place-batch \
     data/14_12_2026_50ep/lerobot . --repo-type dataset --private
 ```
 
