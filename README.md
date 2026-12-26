@@ -7,8 +7,7 @@ The workflow is to preview and save a tabletop layout, collect single-pick-and-p
 ## Workflow
 
 1. [Preview and save a scene](#1-preview-and-save-a-scene), including cube spawn bounds, tray position and gripper TCP calibration.
-2. [Collect expert demonstrations](#2-collect-an-episode) and export successful episodes to LeRobot v3.0.
-3. [Fine-tune SmolVLA](#3-fine-tune-smolvla) or resume from a saved training checkpoint.
+2. [Collect expert demonstrations](#2-collect-your-first-dataset) and export successful episodes to LeRobot v3.0.
 4. [Evaluate the policy](#4-run-a-single-smolvla-rollout) with individual rollouts and paired grid benchmarks.
 
 ## Setup
@@ -108,23 +107,9 @@ python scripts/scene.py save --task single-pick-and-place --target green
 
 To start fresh, add `--scene scenes/template.json` to the task command. With `--task`, the save destination is still the named task scene. Use `--output PATH` to save a separate copy. Run `python scripts/scene.py save` without a task or input path to update the template.
 
-## 2. Collect an episode
+## 2. Collect your first dataset
 
 Run these commands from the project root with `so101-isaac` active.
-
-### Collect one episode
-
-```bash
-python -m data_collector.collector --task single-pick-and-place --episodes 1
-```
-
-`--task single-pick-and-place` tells the robot to pick up the target cube and place it in the tray using the settings in `scenes/single-pick-and-place.json`.
-
-`--episodes 1` asks for one successful placement. The collector allows up to three attempts by default. It saves successful and failed attempts. Add `--discard-failed` to keep only successful recordings.
-
-Raw recordings go to `data/DD_MM_YYYY_1ep/episodes/` after one success. The folder name includes the collection date and the actual number of successful episodes.
-
-### Collect your first dataset
 
 First, save a single pick-and-place scene with the red cube as the target.
 
@@ -132,7 +117,7 @@ First, save a single pick-and-place scene with the red cube as the target.
 python scripts/scene.py save --task single-pick-and-place --target red
 ```
 
-Then collect 50 successful episodes using that scene:
+Then collect 50 successful episodes using the settings in `scenes/single-pick-and-place.json`.
 
 ```bash
 python -m data_collector.collector --task single-pick-and-place --episodes 50 \
@@ -140,11 +125,13 @@ python -m data_collector.collector --task single-pick-and-place --episodes 50 \
   --convert
 ```
 
+By default, the collector allows up to three attempts per requested episode and saves both successful and failed attempts. Add `--discard-failed` to keep only successful recordings.
+
 `--task-description` sets the instruction saved with each recording. If you omit it, the collector uses “Pick up the selected cube and place it in the box.”
 
-The optional `--convert` flag exports successful episodes to LeRobot. For a completed batch, you’ll find the raw recordings in `data/DD_MM_YYYY_50ep/episodes/` and the converted dataset in `data/DD_MM_YYYY_50ep/lerobot/`.
+The optional `--convert` flag exports successful episodes to LeRobot. For a completed batch, you’ll find the raw recordings in `data/DD_MM_YYYY_50ep/episodes/` and the converted dataset in `data/DD_MM_YYYY_50ep/lerobot/`. The batch folder name includes the collection date and the actual number of successful episodes.
 
-To explore other collection options, run:
+To explore other collection options, run the following command.
 
 ```bash
 python -m data_collector.collector --help
@@ -189,47 +176,6 @@ batch=data/OLD_BATCH
 .venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
   --output "$batch/lerobot_combined" "$batch"/episodes/episode_*
 ```
-
-## 3. Fine-tune SmolVLA
-
-Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot).
-
-Run a one-step smoke test from the project root on a machine with CUDA available. Replace the batch path with your own export:
-
-```bash
-.venv/so101-lerobot/bin/python lerobot_tools/train_smolvla.py data/14_12_2026_20ep \
-    --output-dir outputs/train/so101-smoke --steps 1 --batch-size 1
-```
-
-The launcher accepts the batch folder or the directory containing the LeRobot export directly (including `lerobot_combined/`). LeRobot reads the dataset locally and downloads the pretrained `lerobot/smolvla_base` model on first use. The launcher maps `front` and `wrist` to the model's `camera1` and `camera2` inputs and saves checkpoints under the selected output directory. Hub uploads and Trackio are disabled.
-
-For a longer run, choose a new output directory and omit `--steps` to use the default of 20,000. The default batch size is 4, and checkpoints are saved every 1,000 steps and at the end. Use `--dry-run` to inspect the generated command without starting training.
-
-### Resume training with learning rate warmup
-
-The 50-episode uniform dataset contains 28,325 frames. At batch size 4, approximately one epoch takes 7,082 training steps. Resume the 20,000-step checkpoint and continue to 70,820 total steps (10 epochs):
-
-```bash
-set -o pipefail
-.venv/so101-lerobot/bin/python -u -m lerobot_tools.resume_smolvla \
-    --config_path=outputs/train/so101_50_ep_uniform/checkpoints/020000/pretrained_model/train_config.json \
-    --resume=true \
-    --steps=70820 \
-    --scheduler.type=resume_cosine \
-    --scheduler.resume_step=20000 \
-    --scheduler.num_warmup_steps=2000 \
-    --scheduler.num_decay_steps=70820 \
-    --scheduler.start_lr=2.5e-6 \
-    --scheduler.peak_lr=5e-5 \
-    --log_freq=100 \
-    2>&1 | tee -a outputs/train/so101_50_ep_uniform/training_resume.log
-```
-
-The resume launcher registers the `resume_cosine` scheduler and uses LeRobot to restore the model, optimizer, and scheduler state. The learning rate increases linearly from `2.5e-6` at step 20,000 to `5e-5` at step 22,000, then follows cosine decay to `2.5e-6` at step 70,820. The run appends console output, including loss and learning rate every 100 steps, to `training_resume.log` in the training output directory.
-
-If this resumed run is interrupted, use the same module and point `--config_path` at its latest checkpoint's `train_config.json`. Keep the original warmup start step and schedule settings to continue along the saved learning rate curve.
-
-The local run reached step **70,820**, with its final model saved under `outputs/train/so101_50_ep_uniform/checkpoints/070820/pretrained_model`. Its `last` checkpoint points to step 70,820. The training input was `data/training/lerobot` (50 episodes, 28,325 frames at 30 FPS).
 
 ## 4. Run a single SmolVLA rollout
 
