@@ -276,11 +276,19 @@ If training is interrupted again, point `--config_path` to the latest checkpoint
 
 ## 4. Evaluate your policy
 
+Run these commands from the project root to evaluate a SmolVLA policy in Isaac Sim. Both commands accept a checkpoint directory or its `pretrained_model/` subdirectory. Use the same `--task` and `--task-description` you used during collection. Both commands default to `single-pick-and-place`.
+
+The examples below use the latest checkpoint from the [SmolVLA training run in Section 3](#3-fine-tune-a-lerobot-policy) and the red cube scene from [Section 2](#2-collect-your-first-dataset).
+
 ### Run a single rollout
 
-Watch your policy in action as the robot tries to pick up the cube and place it in the box.
+```bash
+.venv/so101-lerobot/bin/python -m evaluation.rollout \
+  <checkpoint> --task <task-name> \
+  --task-description "<instruction>"
+```
 
-For both evaluation commands, use the same `--task-description` you used when collecting the training data.
+A rollout runs one episode using the saved task scene. To watch the policy try to pick up the red cube and place it in the tray, run the following command.
 
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.rollout \
@@ -288,13 +296,18 @@ For both evaluation commands, use the same `--task-description` you used when co
   --task-description "Pick up the red cube and place it in the tray."
 ```
 
-This command loads your latest checkpoint and runs one episode in Isaac Sim using the saved scene. If you trained the policy in a different directory, replace the checkpoint path with yours.
-
 ### Run a benchmark
 
-The benchmark reads the grid from the saved task scene. Use `--grid ROWS COLUMNS` with `python scripts/scene.py view --task single-pick-and-place` to preview the grid. Replace `view` with `save` to save those dimensions in the scene.
+```bash
+.venv/so101-lerobot/bin/python -m evaluation.benchmark \
+  <checkpoint> [<additional-checkpoint> ...] \
+  --task <task-name> --task-description "<instruction>" \
+  --spawns-per-cell <count> --output-dir <new-directory>
+```
 
-The benchmark runs multiple rollouts across the saved spawn grid and reports overall and per-cell success rates in `summary.csv`. Setting `--spawns-per-cell 10` runs one rollout at each of 10 different cube starting positions per valid cell, giving you broader coverage than the default of 2.
+The benchmark runs multiple rollouts across the spawn grid in the saved task scene. It reports overall and per-cell success rates in `summary.csv`. The default is two starting positions per valid cell.
+
+This example tests the same checkpoint at 10 different cube starting positions per valid cell.
 
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.benchmark \
@@ -304,7 +317,9 @@ The benchmark runs multiple rollouts across the saved spawn grid and reports ove
   --output-dir outputs/benchmark/so101
 ```
 
-Use a new output directory for each run. For a fair comparison, pass all checkpoint paths to the same command, separated by spaces. Each checkpoint then gets the same starting positions, policy seed, step limit, and success criteria.
+Choose a new output directory for each benchmark. To compare checkpoints, pass their paths together, separated by spaces. Each checkpoint gets the same starting positions, policy seed, step limit, and success criteria.
+
+To preview a different grid, run `python scripts/scene.py view --task single-pick-and-place --grid ROWS COLUMNS` with your desired row and column counts. Replace `view` with `save` to save the grid in the task scene.
 
 ## Optional Hugging Face upload
 
