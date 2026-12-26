@@ -127,15 +127,9 @@ class Collector:
             keep_failed=keep_failed,
         )
 
-    def initialize_episode(
-    self,
-    simulator_seed=42,
-    randomizer_seed=None,
-    *,
-    distribution=DEFAULT_SPAWN_DISTRIBUTION
-):
+    def initialize_episode(self, randomizer_seed=None, *, distribution=DEFAULT_SPAWN_DISTRIBUTION):
         observation, info, metadata, failure_reason = initialize_scene(
-            self.sim, self.scene, task_name=self.task_name, simulator_seed=simulator_seed,
+            self.sim, self.scene, task_name=self.task_name,
             randomizer_seed=randomizer_seed, distribution=distribution,
         )
         self.controller = Controller(joint_limits=self.sim.get_joint_limits())

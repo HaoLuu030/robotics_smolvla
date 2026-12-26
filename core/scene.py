@@ -120,6 +120,12 @@ class CubeScene:
                 raise ValueError("single-pick-and-place requires the target as the only active cube.")
 
     @property
+    def uses_spawn_seed(self):
+        return self.target_cell_bounds is not None or (
+            self.fixed_positions is None and (self.target_position is None or len(self.active_indices) > 1)
+        )
+
+    @property
     def target_index(self):
         if self.task is None or self.task.type != "single-pick-and-place" or len(self.task.objects) != 1:
             raise ValueError("A single target requires a single-pick-and-place task with exactly one cube.")

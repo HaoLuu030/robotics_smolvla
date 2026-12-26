@@ -150,60 +150,45 @@ To explore other collection options, run:
 python -m data_collector.collector --help
 ```
 
-The scripted expert moves home, checks the spawn position, picks up the cube, places it in the tray, and returns home. See the [expert sequence and motion settings](tasks/single_pick_and_place/README.md) for the step-by-step behavior and tuning parameters.
+### Task guides
 
-### Debug failed placements
+- [Single pick and place](tasks/single_pick_and_place/README.md)
 
-Use a fixed target position to reproduce a difficult spawn, and enable approach-to-descent logging:
+### Find and inspect recordings
 
-```bash
-python -m data_collector.collector --task single-pick-and-place \
-    --target-position 0.279 0.0 --episodes 1 --max-attempts 1 \
-    --log-grasp-handoff
-```
+Raw recordings are numbered from `episode_001` inside each batch’s `episodes/` folder. For example, `data/20_12_2026_50ep/episodes/` is a batch collected on 20 December 2026 with 50 successful episodes. If the batch name already exists, the collector adds a suffix such as `_2`.
 
-The log includes TCP tracking error, velocity, and cube displacement during approach. Failed attempts also record the failure reason and requested and settled cube positions in `metadata.json`. The rectangular spawn bounds define candidate positions, and successful IK and collision-free placement still depend on the actual robot workspace. Earlier physics tests found successful close, middle, and far-center placements and approach timeouts at some far positive-Y positions. Recheck these positions after changes to the scene or motion settings.
-
-### Find and inspect the recordings
-
-Batches go to `data/DD_MM_YYYY_<successes>ep/`, using the local date and the actual number of successes. Repeated folder names get a suffix such as `_2`.
-
-Collection keeps both successful and failed raw attempts by default. Use `--keep-failed` to select that explicitly, or `--discard-failed` to save only successful attempts. Saved folders are numbered consecutively from `episode_001`. If attempts 1 and 3 succeed and attempt 2 fails, discard mode saves two folders. Keep mode saves three, with the failed attempt marked in its `metadata.json`.
-
-Failures count toward `--max-attempts` in both modes. Pass `--convert` to export the successful episodes at the end of collection if the LeRobot converter is set up.
-
-If you have `ffplay` installed, you can play the raw front camera frames. Substitute your batch and episode folder, and use the FPS listed in the episode's `metadata.json`:
+Open `metadata.json` in an episode folder to check the outcome, failure reason, spawn positions, and frame rate. To play the front camera recording, substitute your batch, episode, and frame rate:
 
 ```bash
 ffplay -framerate 30 -autoexit \
-    'data/14_12_2026_50ep/episodes/episode_001/images/front/%06d.png'
+  'data/20_12_2026_50ep/episodes/episode_001/images/front/%06d.png'
 ```
 
-Change `images/front` to `images/wrist` for the wrist camera.
+For the wrist camera, replace `images/front` with `images/wrist`.
 
-Each raw episode contains:
-
-| File | Contents |
-|---|---|
-| `metadata.json` | Task instruction, seeds, spawn positions, FPS, outcome and failure reason when available. |
-| `states.npy` | Measured six-joint observations, including the initial observation. |
-| `actions.npy` | Six absolute joint targets per control step. |
-| `observation_timestamps.npy`, `action_timestamps.npy` | Simulation-relative timestamps. |
-| `wall_clock_observation_timestamps.npy` | Elapsed real time for diagnostics. |
-| `done_flags.npy` | Terminal flags aligned with actions. |
-| `images/front/`, `images/wrist/` | Numbered PNG observations from both cameras. |
-
-An episode with N actions has N+1 observations. LeRobot export pairs observation t with action t and saves N training frames.
+`states.npy` contains measured joint positions, and `actions.npy` contains the commanded joint targets. There’s one extra observation at the start of each episode. LeRobot pairs each action with the observation immediately before it.
 
 ### Append raw episodes to an existing batch
 
-After reviewing your recordings, keep the desired episode folders in the old batch. Collect the new episodes into a separate batch, then pass the old batch first and the new batch second:
+To collect 10 additional successful episodes, pass the existing batch or its `episodes/` directory to `--append-to`:
+
+```bash
+python -m data_collector.collector --task single-pick-and-place \
+  --episodes 10 --append-to data/OLD_BATCH
+```
+
+The collector saves a separate new batch, then appends its successful episodes to the existing batch. If the attempt limit is reached early, it appends the successes collected so far. The original batch name stays the same. Use `--discard-failed` to omit failed attempts from the new batch.
+
+For randomized placements, the collector starts one past the highest `randomizer_seed` in the destination’s episode metadata. For example, after seeds 42 and 43, the next append starts at 44. If the batch has no recorded seeds, it starts from the scene seed. Fixed positions stay fixed.
+
+To merge previously recorded batches or retry a failed append, pass the destination first and the source second:
 
 ```bash
 python scripts/append_episodes.py data/OLD_BATCH data/NEW_BATCH
 ```
 
-Replace the placeholders with your actual batch folder names. The command copies successful recordings, assigns new episode folder numbers, and skips copies it has already appended. The source batch stays intact. Batch folder names reflect their original collection counts.
+Both commands continue numbering from the highest existing episode number and skip duplicates. Run the combined export separately as shown below. The collector rejects `--append-to` with `--convert`.
 
 ### Export a batch to LeRobot
 
@@ -324,7 +309,7 @@ Replace the checkpoint path and task instruction with those used for your traini
 - **`--max-steps 900`** sets the default 30-second simulation-time limit.
 - **`--ema-alpha 0.7`** smooths the five arm joint commands using an exponential moving average. The default `1.0` disables smoothing. The gripper command and first arm command of each episode pass through without smoothing.
 - **`--target-position X Y`** fixes the target cube's spawn position in meters.
-- **`--spawn-seed`**, **`--simulator-seed`**, and **`--policy-seed`** control the starting scene, robot reset, and policy sampling.
+- **`--spawn-seed`** overrides the scene seed for randomized cube placement. **`--policy-seed`** controls policy sampling. The robot resets directly to `HOME_JOINTS` without joint noise.
 - **`--distribution uniform`** selects uniform sampling for randomized rollout scenes. Normal sampling is the default.
 - **`--require-home`** also requires the arm to return to its home configuration before reporting success.
 - **`--record-dir`** saves the raw rollout, including failures. Omitting it runs evaluation without saving frames.
@@ -343,7 +328,7 @@ Compare checkpoints on the same stratified spawn positions, with two maximin-sam
     --output-dir outputs/benchmark/15k-vs-20k
 ```
 
-The grid JSON supplies the target cube, tray position, and outer spawn bounds. The grid format currently omits TCP calibration, so benchmarks use the default offset in `core/config.py`. Single rollouts use their scene-specific calibration. Omit `--rows` and `--columns` to use the saved cells, or override either dimension to repartition the bounds. The benchmark checks tray clearance and robot overlap at home before loading the policies, then runs each checkpoint at the same fixed positions with the same simulator and policy seeds. Cells with no valid sampled position are listed in the manifest. `--spawn-seed` controls the shared sampling plan (default 100). The rollout options `--max-steps`, `--success-hold-steps`, and `--require-home` apply to all checkpoints.
+The grid JSON supplies the target cube, tray position, and outer spawn bounds. The grid format currently omits TCP calibration, so benchmarks use the default offset in `core/config.py`. Single rollouts use their scene-specific calibration. Omit `--rows` and `--columns` to use the saved cells, or override either dimension to repartition the bounds. The benchmark checks tray clearance and robot overlap at home before loading the policies, then runs each checkpoint at the same fixed positions with the same policy seed. Cells with no valid sampled position are listed in the manifest. `--spawn-seed` controls the shared sampling plan (default 100). The rollout options `--max-steps`, `--success-hold-steps`, and `--require-home` apply to all checkpoints.
 
 Maximin sampling generates 2,000 uniform random candidates per cell and filters them by tray clearance. It selects a random collision-free starting position, then repeatedly selects the collision-free candidate farthest from its nearest previously selected position in that cell. This improves spatial coverage and reduces clustering. Robot overlap is checked before accepting each selected candidate. Set `--spawns-per-cell 10` for ten positions per valid cell (140 trials per checkpoint on the saved grid if 14 cells are valid). Identical grid settings and spawn seeds reproduce the sampling plan when robot overlap checks are identical.
 

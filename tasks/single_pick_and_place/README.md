@@ -6,7 +6,7 @@ The scripted expert uses inverse kinematics (IK) to generate joint targets for t
 
 | Phase | Movement |
 |---|---|
-| Home | Move the arm to its home pose before spawning cubes. Check for overlap with the robot at home. |
+| Home | Reset the arm directly to its home pose, hold until the TCP settles, and verify the joint positions. Check for overlap with the robot before spawning cubes. |
 | Approach | Move along one continuous IK trajectory to 55–70 mm above the cube center depending on its distance from the robot base, opening and orienting the gripper during the movement. |
 | Descend | Move vertically to 10 mm above the cube center. |
 | Grasp | Close the gripper around the cube. |
@@ -48,3 +48,15 @@ Task-specific settings are in [`tasks/single_pick_and_place/config.py`](config.p
 | `RETREAT_LIFT_HEIGHT` | 0.04 | Minimum vertical TCP movement before returning home. |
 
 Shared IK settings are in [`core/config.py`](../../core/config.py). Cartesian movements use a default position tolerance of 5 mm and orientation tolerance of 10 degrees. Approach tolerances increase linearly from 7 to 10 mm and 10 to 15 degrees over the horizontal base distance range 0.265 to 0.32 m. All movements require TCP speed at or below 10 mm/s for three consecutive steps. The simulation runs at 30 control steps per second. Increased joint damping and smooth trajectory progression help reduce shaking at phase transitions.
+
+## Debug failed placements
+
+From the project root with `so101-isaac` active, use a fixed target position to reproduce a difficult spawn, and enable approach-to-descent logging:
+
+```bash
+python -m data_collector.collector --task single-pick-and-place \
+    --target-position 0.279 0.0 --episodes 1 --max-attempts 1 \
+    --log-grasp-handoff
+```
+
+The log includes TCP tracking error, velocity, and cube displacement during approach. Failed attempts also record the failure reason and requested and settled cube positions in `metadata.json`. The rectangular spawn bounds define candidate positions, and successful IK and collision-free placement still depend on the actual robot workspace. Earlier physics tests found successful close, middle, and far-center placements and approach timeouts at some far positive-Y positions. Recheck these positions after changes to the scene or motion settings.

@@ -3,25 +3,23 @@
 import numpy as np
 
 from .config import CUBE_NAMES, HOME_JOINTS
-from .motion import move_to_joint_configuration
+from .motion import settle_tcp
 from .randomizer import DEFAULT_SPAWN_DISTRIBUTION
 
 
-def reset_at_home(simulator, simulator_seed):
-    observation, info = simulator.reset_without_cubes(seed=simulator_seed)
-    observation, reached_home = move_to_joint_configuration(
-        simulator, simulator.step, observation, HOME_JOINTS, duration=1.5,
-    )
+def reset_at_home(simulator):
+    observation, info = simulator.reset_without_cubes()
+    observation, reached_home = settle_tcp(simulator, simulator.step, observation, HOME_JOINTS)
     joint_error = np.max(np.abs(HOME_JOINTS - observation["agent_pos"][0]))
     print("Initial HOME joint error:", joint_error)
 
     return observation, info, reached_home and joint_error < 0.5
 
 
-def prepare_scene(simulator, scene, cube_positions, *, simulator_seed=42):
+def prepare_scene(simulator, scene, cube_positions):
     """Use the same home pose, collision checks and settling for every preview and episode."""
     simulator.tcp_offset = np.asarray(scene.tcp_offset, dtype=float)
-    observation, info, reached_home = reset_at_home(simulator, simulator_seed)
+    observation, info, reached_home = reset_at_home(simulator)
     failure_reason = None
     if not reached_home:
         failure_reason = "Could not reach the initial home pose before spawning cubes."
@@ -42,14 +40,12 @@ def prepare_scene(simulator, scene, cube_positions, *, simulator_seed=42):
     return observation, info, failure_reason
 
 
-def initialize_scene(simulator, scene, *, task_name, simulator_seed=42, randomizer_seed=None,
+def initialize_scene(simulator, scene, *, task_name, randomizer_seed=None,
                      distribution=DEFAULT_SPAWN_DISTRIBUTION):
     if randomizer_seed is None:
         randomizer_seed = scene.seed
     cube_positions = scene.positions(randomizer_seed, distribution=distribution)
-    observation, info, failure_reason = prepare_scene(
-        simulator, scene, cube_positions, simulator_seed=simulator_seed,
-    )
+    observation, info, failure_reason = prepare_scene(simulator, scene, cube_positions)
     settled_positions = {}
     if failure_reason is None:
         positions, _ = simulator.get_cube_poses()
@@ -59,10 +55,8 @@ def initialize_scene(simulator, scene, *, task_name, simulator_seed=42, randomiz
 
     metadata = {
         "task": task_name,
-        "simulator_seed": simulator_seed,
-        "randomizer_seed": randomizer_seed if scene.target_cell_bounds is not None or
-        (scene.fixed_positions is None and
-         (scene.target_position is None or len(scene.active_indices) > 1)) else None,
+        "task_type": scene.task.type,
+        "randomizer_seed": randomizer_seed if scene.uses_spawn_seed else None,
         "spawn_distribution": distribution if scene.fixed_positions is None and
         (scene.target_position is None or len(scene.active_indices) > 1) else None,
         "active_cube_indices": list(scene.active_indices),

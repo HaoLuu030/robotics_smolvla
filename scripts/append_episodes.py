@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from shutil import copytree
@@ -37,6 +38,40 @@ def recording_key(path):
                  for name in ("metadata.json", "states.npy", "actions.npy"))
 
 
+def validate_destination(path, task_type):
+    """Check a raw batch and return its episodes directory and highest recorded spawn seed."""
+    root = episode_root(path)
+    episodes = episode_paths(root)
+    if not episodes:
+        raise ValueError(f"No raw episodes found in {root}.")
+    highest_seed = None
+    for episode in episodes:
+        metadata = json.loads((episode / "metadata.json").read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict):
+            raise ValueError(f"{episode}: invalid metadata.")
+        recorded_task = metadata.get("task_type")
+        # Older recordings identify the active cubes but only store free-form instruction text.
+        target_index = metadata.get("target_cube_index")
+        if (recorded_task is None and type(target_index) is int
+                and metadata.get("active_cube_indices") == [target_index]):
+            recorded_task = "single-pick-and-place"
+        if recorded_task != task_type:
+            raise ValueError(f"{episode}: expected {task_type}, found {recorded_task or 'unknown task'}.")
+        seed = metadata.get("randomizer_seed")
+        if seed is not None:
+            if type(seed) is not int or seed < 0:
+                raise ValueError(f"{episode}: invalid randomizer_seed.")
+            if highest_seed is None or seed > highest_seed:
+                highest_seed = seed
+        if metadata.get("status") == "completed" and metadata.get("success") is True:
+            validated_recordings([episode])
+        elif metadata.get("status") == "failed" and metadata.get("success") is False:
+            recording_key(episode)
+        else:
+            raise ValueError(f"{episode}: invalid recording status.")
+    return root, highest_seed
+
+
 @contextmanager
 def lock_directory(path):
     descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
@@ -47,18 +82,23 @@ def lock_directory(path):
         os.close(descriptor)
 
 
+def validated_recordings(paths):
+    recordings = load_recordings(paths)
+    for source, _, _, actions in recordings:
+        for camera in CAMERAS:
+            frames = source / "images" / camera
+            if any(not (frames / f"{index:06d}.png").is_file() for index in range(len(actions))):
+                raise ValueError(f"{source}: missing {camera} frames.")
+    return recordings
+
+
 def append_episodes(destination, sources):
     destination = episode_root(destination)
     source_roots = [episode_root(source) for source in sources]
     if destination in source_roots:
         raise ValueError("The destination cannot also be a source.")
 
-    recordings = load_recordings([path for root in source_roots for path in episode_paths(root)])
-    for source, _, _, actions in recordings:
-        for camera in CAMERAS:
-            frames = source / "images" / camera
-            if any(not (frames / f"{index:06d}.png").is_file() for index in range(len(actions))):
-                raise ValueError(f"{source}: missing {camera} frames.")
+    recordings = validated_recordings([path for root in source_roots for path in episode_paths(root)])
 
     added = 0
     skipped = 0

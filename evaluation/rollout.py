@@ -32,7 +32,7 @@ def released_in_tray(simulator, cube_index):
     )
 
 
-def run_rollout(simulator, policy, scene, *, task_name=DEFAULT_TASK_NAME, simulator_seed=42,
+def run_rollout(simulator, policy, scene, *, task_name=DEFAULT_TASK_NAME,
                 randomizer_seed=None, policy_seed=42, distribution=DEFAULT_SPAWN_DISTRIBUTION,
                 max_steps=900, success_hold_steps=10, require_home=False, record_dir=None,
                 ema_alpha=1.0, save_images=True):
@@ -41,7 +41,7 @@ def run_rollout(simulator, policy, scene, *, task_name=DEFAULT_TASK_NAME, simula
     if not 0.0 < ema_alpha <= 1.0:
         raise ValueError("EMA alpha must be in (0, 1].")
     observation, _, metadata, failure_reason = initialize_scene(
-        simulator, scene, task_name=task_name, simulator_seed=simulator_seed,
+        simulator, scene, task_name=task_name,
         randomizer_seed=randomizer_seed, distribution=distribution,
     )
     images = simulator.get_camera_images()
@@ -150,7 +150,6 @@ def main(argv=None):
     parser.add_argument("--task-description", "--task-name", dest="task_name",
                         help="Instruction text supplied to the policy.")
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
-    parser.add_argument("--simulator-seed", type=nonnegative_int, default=42)
     parser.add_argument("--spawn-seed", type=nonnegative_int, help="Override the scene seed")
     parser.add_argument("--policy-seed", type=nonnegative_int, default=42)
     parser.add_argument("--distribution", choices=SPAWN_DISTRIBUTIONS, default=DEFAULT_SPAWN_DISTRIBUTION)
@@ -184,7 +183,7 @@ def main(argv=None):
     try:
         policy = SmolVLAInference(checkpoint, device=args.device)
         result = run_rollout(
-            simulator, policy, scene, task_name=task_name, simulator_seed=args.simulator_seed,
+            simulator, policy, scene, task_name=task_name,
             randomizer_seed=args.spawn_seed, policy_seed=args.policy_seed, distribution=args.distribution,
             max_steps=args.max_steps, success_hold_steps=args.success_hold_steps,
             require_home=args.require_home, record_dir=args.record_dir, ema_alpha=args.ema_alpha,

@@ -17,7 +17,9 @@ from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
 from tasks.registry import DEFAULT_TASK, TASKS
 
 
-def grid_scenes(scene, distribution, rows=None):
+def grid_scenes(scene, distribution, rows=None, *, spawn_seed=None):
+    if spawn_seed is None:
+        spawn_seed = scene.seed
     grid = scene.load_grid()
     valid = []
     for cell in sorted(grid["cells"], key=lambda cell: (cell["row"], cell["column"])):
@@ -26,7 +28,7 @@ def grid_scenes(scene, distribution, rows=None):
             continue
         cell_scene = scene.with_grid_cell(grid, row, column)
         try:
-            cell_scene.positions(scene.seed, distribution=distribution)
+            cell_scene.positions(spawn_seed, distribution=distribution)
         except ValueError as error:
             print(f"Skipping cell ({row}, {column}): {error}")
             continue
@@ -78,6 +80,8 @@ def main(argv=None):
     parser.add_argument("--task-description", "--task-name", dest="task_name", default=DEFAULT_TASK_NAME,
                         help="Instruction text saved in each recording.")
     parser.add_argument("--episodes", type=int, help="Number of successful placements to collect. Defaults to one.")
+    parser.add_argument("--append-to", type=Path, metavar="BATCH",
+                        help="Append new successes to an existing raw batch or its episodes directory.")
     parser.add_argument("--log-grasp-handoff", action="store_true",
                         help="Log TCP error and velocity at the approach-to-descent handoff.")
     retention = parser.add_mutually_exclusive_group()
@@ -95,6 +99,8 @@ def main(argv=None):
         help="Attempt limit. Defaults to three per requested episode in a batch, or one for a bare run."
     )
     args = parser.parse_args(argv)
+    if args.append_to is not None and args.convert:
+        parser.error("--append-to cannot be combined with --convert. Export the combined batch separately.")
     if args.task and args.legacy_task:
         parser.error("Specify the task once, either positionally or with --task.")
     task_name_arg = args.task or args.legacy_task or DEFAULT_TASK
@@ -114,16 +120,23 @@ def main(argv=None):
         parser.error("--max-attempts must be at least --episodes.")
     try:
         scene = task.load_scene(args.scene)
+        start_seed = scene.seed
+        if args.append_to is not None:
+            from scripts.append_episodes import validate_destination
+
+            append_root, highest_seed = validate_destination(args.append_to, task.name)
+            if highest_seed is not None:
+                start_seed = highest_seed + 1
         cells = None
         if args.target_position is not None:
             scene = scene.with_target_position(*args.target_position)
         elif args.target_cell is not None:
             scene = scene.with_target_cell(*args.target_cell)
-            scene.positions(scene.seed, distribution=args.distribution)
+            scene.positions(start_seed, distribution=args.distribution)
         elif args.cycle_grid:
-            cells = cycle(grid_scenes(scene, args.distribution, args.grid_rows))
+            cells = cycle(grid_scenes(scene, args.distribution, args.grid_rows, spawn_seed=start_seed))
     except (OSError, ValueError, KeyError, TypeError) as error:
-        parser.error(f"Invalid scene: {error}")
+        parser.error(f"Invalid collection settings: {error}")
 
     if args.convert:
         project = Path(__file__).resolve().parent.parent
@@ -140,6 +153,12 @@ def main(argv=None):
     TaskState = implementation.TaskState
     from core.simulator import Simulator
 
+    if args.append_to is not None:
+        if cells is not None or scene.uses_spawn_seed:
+            print(f"Starting spawn seed: {start_seed}")
+        else:
+            print("Fixed cube position. The spawn seed does not affect placement.")
+
     data_root = Path("data")
     data_root.mkdir(exist_ok=True)
     staging = Path(mkdtemp(prefix=".collection-", dir=data_root))
@@ -155,20 +174,17 @@ def main(argv=None):
         successful_episodes = []
         for attempt in range(1, max_attempts + 1):
             seed_offset = attempt - 1
+            spawn_seed = start_seed + seed_offset
             if cells is not None:
                 row, column, collector.scene = next(cells)
                 print(f"Grid cell ({row}, {column})")
                 try:
-                    collector.scene.positions(scene.seed + seed_offset, distribution=args.distribution)
+                    collector.scene.positions(spawn_seed, distribution=args.distribution)
                 except ValueError as error:
                     print(f"Skipping spawn: {error}")
                     continue
             print(f"Attempt {attempt}/{max_attempts}. Successful placements: {len(successful_episodes)}/{episodes}")
-            obs, _ = collector.initialize_episode(
-                simulator_seed=42 + seed_offset,
-                randomizer_seed=scene.seed + seed_offset,
-                distribution=args.distribution,
-            )
+            obs, _ = collector.initialize_episode(randomizer_seed=spawn_seed, distribution=args.distribution)
             while collector.state not in (TaskState.DONE, TaskState.FAILED):
                 obs = collector.execute_state(obs)
 
@@ -187,6 +203,15 @@ def main(argv=None):
     destination = finish_collection(staging, count)
     print(f"Collected {count}/{episodes} successful placements in {attempt} attempts.")
     print(f"Raw episodes: {destination / 'episodes'}")
+    if successful_episodes and args.append_to is not None:
+        from scripts.append_episodes import append_episodes
+
+        try:
+            append_episodes(append_root, [destination])
+        except (OSError, KeyError, ValueError, TypeError) as error:
+            print(f"Append failed: {error}. New recordings are saved in {destination / 'episodes'}.",
+                  file=sys.stderr)
+            return 1
     if successful_episodes and args.convert:
         sources = [str(destination / "episodes" / name) for name in successful_episodes]
         try:

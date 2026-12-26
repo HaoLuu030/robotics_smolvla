@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+import gymnasium as gym
 import numpy as np
 from scipy.spatial.transform import Rotation
 if __package__:
@@ -28,6 +29,29 @@ from env import (
 # to avoid modifying the internal code
 # of the original simulation
 
+class _HomeResetEnv(env.SO101IsaacEnv):
+    """Reset the tabletop without sampling temporary cube poses or joint noise."""
+
+    def reset(self, **kwargs):
+        gym.Env.reset(self)
+        world = self._ensure_world()
+        joints = world.to_ctrl(self.initial_joints)[None]
+        world.arm.set_dof_positions(joints, dof_indices=world.dofs)
+        world.arm.set_dof_position_targets(joints, dof_indices=world.dofs)
+        world.arm.set_dof_velocities(np.zeros_like(joints), dof_indices=world.dofs)
+
+        # The upstream sampler cannot place multiple cubes with zero position noise.
+        # Reuse the world's separated startup poses until the scene spawns its active cubes.
+        positions = np.asarray(world._cube_line())
+        orientations = np.tile([1., 0., 0., 0.], (len(positions), 1))
+        world.cubes.set_world_poses(positions, orientations)
+        world.cubes.set_velocities(np.zeros_like(positions), np.zeros_like(positions))
+        world.sim.step(steps=1, update_fabric=True)
+        world._render()
+        self._steps = 0
+        return self._obs(world), {"is_success": False}
+
+
 class Simulator:
     robot_base_xy = np.asarray(ROBOT_POSITION[:2])
     table_height = TABLE_TOP[0][2] + TABLE_TOP[1][2]
@@ -43,12 +67,9 @@ class Simulator:
         # create one environment 'shell'
         self.box_center = tuple(box_center)
         env.BOX_CENTER = self.box_center
-        environments = env.make_env(
-            n_envs=1,
-            use_async_envs=False
-        )
-        # put things specifica from so101 env to the 'shell' 
-        self.env=environments['so101_tabletop'][0]
+        self.env = gym.vector.SyncVectorEnv([
+            lambda: _HomeResetEnv(initial_joints=HOME_JOINTS, randomize={})
+        ])
         # instantiate the paths for cubes and gripper
         # to ge their positions later
         self.cube_paths = [f"/World/{key}" for key in CUBES]
@@ -67,19 +88,19 @@ class Simulator:
         )
 
     
-    def reset(self, seed=None):
-        observation, info = self.env.reset(seed=seed)
+    def reset(self):
+        observation, info = self.env.reset()
 
         if not self.capture_images:
             observation = {"agent_pos": observation["agent_pos"]}
 
         return observation, info
 
-    def reset_without_cubes(self, seed=None):
+    def reset_without_cubes(self):
         self.env.envs[0]._ensure_world()
         # The upstream reset writes velocities to all cubes, so leave them dynamic.
         self.set_active_cubes([], freeze_inactive=False)
-        return self.reset(seed=seed)
+        return self.reset()
 
     def robot_overlap_at_spawn(self, position):
         from carb import Float3, Float4
@@ -140,13 +161,12 @@ class Simulator:
 
     def initialize_environment(
             self,
-            simulator_seed=42,
             randomizer_seed=42,
             *,
             cube_positions=None
     ):
         # reset environment
-        observation, info = self.reset(seed=simulator_seed)
+        observation, info = self.reset()
         if cube_positions is None:
             self.randomize_cube_poses(seed=randomizer_seed)
         else:
@@ -435,7 +455,6 @@ if __name__ == "__main__":
         # ==================================================
 
         obs, info = sim.initialize_environment(
-            simulator_seed=42,
             randomizer_seed=42
         )
 

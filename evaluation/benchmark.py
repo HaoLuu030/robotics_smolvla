@@ -59,8 +59,8 @@ def sample_trials(grid, spawns_per_cell, seed, robot_overlap):
     return trials, skipped
 
 
-def prepare_home(simulator, seed):
-    _, _, reached = reset_at_home(simulator, seed)
+def prepare_home(simulator):
+    _, _, reached = reset_at_home(simulator)
     if not reached:
         raise RuntimeError("Could not reach home for benchmark spawn validation.")
 
@@ -119,7 +119,6 @@ def main(argv=None):
     parser.add_argument("--columns", type=positive_int, help="Override grid columns along X")
     parser.add_argument("--spawns-per-cell", type=positive_int, default=2)
     parser.add_argument("--spawn-seed", type=nonnegative_int, default=100)
-    parser.add_argument("--simulator-seed", type=nonnegative_int, default=42)
     parser.add_argument("--policy-seed", type=nonnegative_int, default=42)
     parser.add_argument("--max-steps", type=positive_int, default=900)
     parser.add_argument("--ema-alpha", type=ema_alpha_value, default=1.0,
@@ -148,13 +147,13 @@ def main(argv=None):
 
     simulator = Simulator(capture_images=True, box_center=scene.tray_center)
     try:
-        prepare_home(simulator, args.simulator_seed)
+        prepare_home(simulator)
         trials, skipped = sample_trials(grid, args.spawns_per_cell, args.spawn_seed,
                                         simulator.robot_overlap_at_spawn)
         manifest = {"grid": grid, "trials": trials, "skipped_cells": skipped,
                     "checkpoints": [str(p) for p in checkpoints],
                     "spawns_per_cell": args.spawns_per_cell, "spawn_seed": args.spawn_seed,
-                    "simulator_seed": args.simulator_seed, "policy_seed": args.policy_seed,
+                    "policy_seed": args.policy_seed,
                     "task_name": args.task_name, "max_steps": args.max_steps,
                     "success_hold_steps": args.success_hold_steps, "require_home": args.require_home,
                     "ema_alpha": args.ema_alpha, "save_images": not args.no_save_images}
@@ -169,7 +168,7 @@ def main(argv=None):
                 print(f"Checkpoint {index}/{len(checkpoints)}: {trial['trial_id']}", flush=True)
                 result = run_rollout(
                     simulator, policy, scene.with_target_position(trial["x"], trial["y"]),
-                    task_name=args.task_name, simulator_seed=args.simulator_seed,
+                    task_name=args.task_name,
                     policy_seed=args.policy_seed, max_steps=args.max_steps,
                     success_hold_steps=args.success_hold_steps, require_home=args.require_home,
                     ema_alpha=args.ema_alpha,
