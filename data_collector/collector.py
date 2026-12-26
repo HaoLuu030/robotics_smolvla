@@ -7,6 +7,7 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
+import shlex
 from tempfile import mkdtemp
 
 if not __package__:
@@ -54,6 +55,20 @@ def finish_collection(staging, successful_count):
     return destination
 
 
+def combined_output_path(batch):
+    output = batch / "lerobot_combined"
+    suffix = 2
+    while output.exists() or output.is_symlink():
+        output = batch / f"lerobot_combined_{suffix}"
+        suffix += 1
+    return output
+
+
+def export_recordings(converter, offline_env, output, sources):
+    subprocess.run([*converter, "--output", str(output), *map(str, sources)],
+                   env=offline_env, check=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument(
@@ -90,7 +105,8 @@ def main(argv=None):
     retention.add_argument("--discard-failed", dest="keep_failed", action="store_false",
                            help="Save only successful attempts in the raw batch.")
     export = parser.add_mutually_exclusive_group()
-    export.add_argument("--convert", action="store_true", help="Export to LeRobot after recording.")
+    export.add_argument("--convert", action="store_true",
+                        help="Export to LeRobot after recording. With --append-to, export the combined batch.")
     export.add_argument("--raw-only", action="store_true", help="Save only raw recordings (the default).")
     parser.add_argument("--lerobot-python", type=Path, help="Python interpreter for local LeRobot conversion.")
     parser.add_argument(
@@ -99,8 +115,6 @@ def main(argv=None):
         help="Attempt limit. Defaults to three per requested episode in a batch, or one for a bare run."
     )
     args = parser.parse_args(argv)
-    if args.append_to is not None and args.convert:
-        parser.error("--append-to cannot be combined with --convert. Export the combined batch separately.")
     if args.task and args.legacy_task:
         parser.error("Specify the task once, either positionally or with --task.")
     task_name_arg = args.task or args.legacy_task or DEFAULT_TASK
@@ -204,22 +218,34 @@ def main(argv=None):
     print(f"Collected {count}/{episodes} successful placements in {attempt} attempts.")
     print(f"Raw episodes: {destination / 'episodes'}")
     if successful_episodes and args.append_to is not None:
-        from scripts.append_episodes import append_episodes
+        from scripts.append_episodes import append_episodes, lock_directory, successful_episode_paths
 
         try:
-            append_episodes(append_root, [destination])
+            added = append_episodes(append_root, [destination])
         except (OSError, KeyError, ValueError, TypeError) as error:
             print(f"Append failed: {error}. New recordings are saved in {destination / 'episodes'}.",
                   file=sys.stderr)
             return 1
-    if successful_episodes and args.convert:
-        sources = [str(destination / "episodes" / name) for name in successful_episodes]
+        if args.convert and added:
+            try:
+                with lock_directory(append_root.parent):
+                    output = combined_output_path(append_root.parent)
+                    sources = successful_episode_paths(append_root)
+                    export_recordings(converter, offline_env, output, sources)
+            except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
+                print(f"Combined export failed: {error}. Raw recordings are saved in {append_root}.",
+                      file=sys.stderr)
+                retry = shlex.join([*converter, "--output", str(combined_output_path(append_root.parent))])
+                print(f"Retry without collecting again: {retry} {shlex.quote(str(append_root))}/episode_*",
+                      file=sys.stderr)
+                return 1
+            print(f"Exported {len(sources)} successful episodes to {output}.")
+        elif args.convert:
+            print("No new episodes appended. Skipping combined export.")
+    elif successful_episodes and args.convert:
+        sources = [destination / "episodes" / name for name in successful_episodes]
         try:
-            subprocess.run(
-                [*converter, "--output", str(destination / "lerobot"), *sources],
-                env=offline_env,
-                check=True
-            )
+            export_recordings(converter, offline_env, destination / "lerobot", sources)
         except (OSError, subprocess.CalledProcessError) as error:
             print(f"Local conversion failed: {error}. Raw episodes are saved in {destination / 'episodes'}.", file=sys.stderr)
             return 1

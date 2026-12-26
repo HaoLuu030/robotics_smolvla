@@ -32,6 +32,16 @@ def episode_paths(root):
     return sorted(paths, key=lambda path: int(path.name.removeprefix("episode_")))
 
 
+def successful_episode_paths(root):
+    """Select completed recordings in numeric episode order."""
+    successful = []
+    for path in episode_paths(root):
+        metadata = json.loads((path / "metadata.json").read_text(encoding="utf-8"))
+        if metadata.get("status") == "completed" and metadata.get("success") is True:
+            successful.append(path)
+    return successful
+
+
 def recording_key(path):
     # Copies retain the original episode metadata and recorded joint arrays.
     return tuple(sha256((path / name).read_bytes()).digest()

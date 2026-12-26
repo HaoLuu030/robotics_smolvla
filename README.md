@@ -171,50 +171,24 @@ For the wrist camera, replace `images/front` with `images/wrist`.
 
 ### Append raw episodes to an existing batch
 
-To collect 10 additional successful episodes, pass the existing batch or its `episodes/` directory to `--append-to`:
+To collect 10 more successful episodes and append them to an existing batch, run:
 
 ```bash
 python -m data_collector.collector --task single-pick-and-place \
   --episodes 10 --append-to data/OLD_BATCH
 ```
 
-The collector saves a separate new batch, then appends its successful episodes to the existing batch. If the attempt limit is reached early, it appends the successes collected so far. The original batch name stays the same. Use `--discard-failed` to omit failed attempts from the new batch.
-
-For randomized placements, the collector starts one past the highest `randomizer_seed` in the destination’s episode metadata. For example, after seeds 42 and 43, the next append starts at 44. If the batch has no recorded seeds, it starts from the scene seed. Fixed positions stay fixed.
-
-To merge previously recorded batches or retry a failed append, pass the destination first and the source second:
-
-```bash
-python scripts/append_episodes.py data/OLD_BATCH data/NEW_BATCH
-```
-
-Both commands continue numbering from the highest existing episode number and skip duplicates. Run the combined export separately as shown below. The collector rejects `--append-to` with `--convert`.
+Replace `OLD_BATCH` with your batch folder. The collector starts one past the highest recorded spawn seed, saves a separate new batch, and appends successful recordings to the original. It skips duplicates and keeps the original folder name.
 
 ### Export a batch to LeRobot
 
-Install the dataset extra as described in [Setup step 3](#3-set-up-so101-lerobot).
-
-For a regular raw batch, export to its `lerobot/` directory. Replace `OLD_BATCH` with the actual directory name:
+With [LeRobot installed](#3-set-up-so101-lerobot), you can export all successful episodes in an existing batch without collecting again. Choose a fresh output directory:
 
 ```bash
 batch=data/OLD_BATCH
 .venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
-    --output "$batch/lerobot" \
-    "$batch"/episodes/episode_*
+  --output "$batch/lerobot_combined" "$batch"/episodes/episode_*
 ```
-
-Alternatively, collect with `--convert` to automatically create this export. Use `--lerobot-python PATH` if the converter interpreter is installed elsewhere. The exporter checks action/state alignment, frame counts, camera video counts and LeRobot v3.0 metadata.
-
-After appending, export the combined raw batch to a new directory. The converter skips failed attempts and rebuilds episode indices, metadata, and video files together:
-
-```bash
-batch=data/OLD_BATCH
-.venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
-    --output "$batch/lerobot_combined" \
-    "$batch"/episodes/episode_*
-```
-
-Use a fresh output path for each rebuild. An earlier LeRobot export remains a snapshot of the raw batch at the time it was created.
 
 ## 3. Fine-tune SmolVLA
 
