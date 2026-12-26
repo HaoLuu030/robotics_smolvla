@@ -7,14 +7,14 @@ import subprocess
 import sys
 from datetime import date
 from pathlib import Path
-import shlex
-from tempfile import mkdtemp
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import DEFAULT_TASK_NAME, GRIPPER_CLOSED
 from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
+from scripts.append_episodes import episode_root, lock_directory, successful_episode_paths, validate_destination
+from core.storage import export_path
 from tasks.registry import DEFAULT_TASK, TASKS
 
 
@@ -39,34 +39,22 @@ def grid_scenes(scene, distribution, rows=None, *, spawn_seed=None):
     return valid
 
 
-def finish_collection(staging, successful_count):
-    name = f"{date.today():%d_%m_%Y}_{successful_count}ep"
-    destination = staging.parent / name
-    suffix = 2
+def new_batch(task):
+    parent = Path("data/raw") / task
+    parent.mkdir(parents=True, exist_ok=True)
+    index = 1
     while True:
+        batch = parent / f"{date.today():%d_%m_%Y}_{index:02d}"
         try:
-            destination.mkdir()
-            break
+            batch.mkdir()
         except FileExistsError:
-            destination = staging.parent / f"{name}_{suffix}"
-            suffix += 1
-    (staging / "episodes").rename(destination / "episodes")
-    staging.rmdir()
-    return destination
-
-
-def combined_output_path(batch):
-    output = batch / "lerobot_combined"
-    suffix = 2
-    while output.exists() or output.is_symlink():
-        output = batch / f"lerobot_combined_{suffix}"
-        suffix += 1
-    return output
-
-
-def export_recordings(converter, offline_env, output, sources):
-    subprocess.run([*converter, "--output", str(output), *map(str, sources)],
-                   env=offline_env, check=True)
+            index += 1
+            continue
+        if export_path(batch).exists():
+            batch.rmdir()
+            index += 1
+            continue
+        return batch
 
 
 def main(argv=None):
@@ -132,26 +120,6 @@ def main(argv=None):
         max_attempts = 3 * episodes if args.episodes is not None else 1
     if max_attempts < episodes:
         parser.error("--max-attempts must be at least --episodes.")
-    try:
-        scene = task.load_scene(args.scene)
-        start_seed = scene.seed
-        if args.append_to is not None:
-            from scripts.append_episodes import validate_destination
-
-            append_root, highest_seed = validate_destination(args.append_to, task.name)
-            if highest_seed is not None:
-                start_seed = highest_seed + 1
-        cells = None
-        if args.target_position is not None:
-            scene = scene.with_target_position(*args.target_position)
-        elif args.target_cell is not None:
-            scene = scene.with_target_cell(*args.target_cell)
-            scene.positions(start_seed, distribution=args.distribution)
-        elif args.cycle_grid:
-            cells = cycle(grid_scenes(scene, args.distribution, args.grid_rows, spawn_seed=start_seed))
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        parser.error(f"Invalid collection settings: {error}")
-
     if args.convert:
         project = Path(__file__).resolve().parent.parent
         local_python = project / ".venv/so101-lerobot/bin/python"
@@ -164,24 +132,65 @@ def main(argv=None):
             parser.error("LeRobot conversion is unavailable. Set --lerobot-python or omit --convert.")
 
     implementation = task.implementation()
-    TaskState = implementation.TaskState
     from core.simulator import Simulator
 
-    if args.append_to is not None:
-        if cells is not None or scene.uses_spawn_seed:
-            print(f"Starting spawn seed: {start_seed}")
-        else:
-            print("Fixed cube position. The spawn seed does not affect placement.")
+    try:
+        root = episode_root(args.append_to) if args.append_to is not None else new_batch(task.name) / "episodes"
+        root.mkdir(exist_ok=True)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    with lock_directory(root):
+        try:
+            scene = task.load_scene(args.scene)
+            start_seed = scene.seed
+            if args.append_to is not None:
+                _, highest_seed = validate_destination(root, task.name)
+                if highest_seed is not None:
+                    start_seed = highest_seed + 1
+            cells = None
+            if args.target_position is not None:
+                scene = scene.with_target_position(*args.target_position)
+            elif args.target_cell is not None:
+                scene = scene.with_target_cell(*args.target_cell)
+                scene.positions(start_seed, distribution=args.distribution)
+            elif args.cycle_grid:
+                cells = cycle(grid_scenes(scene, args.distribution, args.grid_rows, spawn_seed=start_seed))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(f"Invalid collection settings: {error}")
 
-    data_root = Path("data") / task.name
-    data_root.mkdir(parents=True, exist_ok=True)
-    staging = Path(mkdtemp(prefix=".collection-", dir=data_root))
-    print(f"Recording to {staging / 'episodes'}")
+        if args.append_to is not None:
+            if cells is not None or scene.uses_spawn_seed:
+                print(f"Starting spawn seed: {start_seed}")
+            else:
+                print("Fixed cube position. The spawn seed does not affect placement.")
+
+        print(f"Recording to {root}")
+        count, attempt = collect(args, implementation, Simulator, scene, task_name, root, cells, start_seed,
+                                 episodes, max_attempts)
+        print(f"Collected {count}/{episodes} successful placements in {attempt} attempts.")
+        print(f"Raw episodes: {root}")
+        sources = successful_episode_paths(root)
+        output = export_path(root.parent)
+        if args.convert and sources:
+            command = [*converter, "--refresh", "--output", str(output), *map(str, sources)]
+            try:
+                subprocess.run(command, env=offline_env, check=True)
+            except (OSError, subprocess.CalledProcessError) as error:
+                print(f"Conversion failed: {error}. Raw recordings are saved in {root}. "
+                      f"Refresh the export before training: {output}", file=sys.stderr)
+                return 1
+        elif count and output.exists():
+            print(f"Export is outdated. Refresh before training: {output}", file=sys.stderr)
+    return 0 if count == episodes else 1
+
+
+def collect(args, implementation, Simulator, scene, task_name, root, cells, start_seed, episodes, max_attempts):
+    TaskState = implementation.TaskState
     sim = Simulator(capture_images=True, box_center=scene.tray_center)
 
     try:
         collector = implementation.Collector(
-            sim, scene=scene, task_name=task_name, recording_root=staging / "episodes",
+            sim, scene=scene, task_name=task_name, recording_root=root,
             keep_failed=args.keep_failed,
             log_grasp_handoff=args.log_grasp_handoff,
         )
@@ -213,43 +222,7 @@ def main(argv=None):
     finally:
         sim.close()
 
-    count = len(successful_episodes)
-    destination = finish_collection(staging, count)
-    print(f"Collected {count}/{episodes} successful placements in {attempt} attempts.")
-    print(f"Raw episodes: {destination / 'episodes'}")
-    if successful_episodes and args.append_to is not None:
-        from scripts.append_episodes import append_episodes, lock_directory, successful_episode_paths
-
-        try:
-            added = append_episodes(append_root, [destination])
-        except (OSError, KeyError, ValueError, TypeError) as error:
-            print(f"Append failed: {error}. New recordings are saved in {destination / 'episodes'}.",
-                  file=sys.stderr)
-            return 1
-        if args.convert and added:
-            try:
-                with lock_directory(append_root.parent):
-                    output = combined_output_path(append_root.parent)
-                    sources = successful_episode_paths(append_root)
-                    export_recordings(converter, offline_env, output, sources)
-            except (OSError, KeyError, ValueError, subprocess.CalledProcessError) as error:
-                print(f"Combined export failed: {error}. Raw recordings are saved in {append_root}.",
-                      file=sys.stderr)
-                retry = shlex.join([*converter, "--output", str(combined_output_path(append_root.parent))])
-                print(f"Retry without collecting again: {retry} {shlex.quote(str(append_root))}/episode_*",
-                      file=sys.stderr)
-                return 1
-            print(f"Exported {len(sources)} successful episodes to {output}.")
-        elif args.convert:
-            print("No new episodes appended. Skipping combined export.")
-    elif successful_episodes and args.convert:
-        sources = [destination / "episodes" / name for name in successful_episodes]
-        try:
-            export_recordings(converter, offline_env, destination / "lerobot", sources)
-        except (OSError, subprocess.CalledProcessError) as error:
-            print(f"Local conversion failed: {error}. Raw episodes are saved in {destination / 'episodes'}.", file=sys.stderr)
-            return 1
-    return 0 if count == episodes else 1
+    return len(successful_episodes), attempt
 
 
 if __name__ == "__main__":

@@ -144,19 +144,15 @@ python -m data_collector.collector --help
 
 ### Where the collector saves each batch
 
-The collector creates a batch under `data/<task>/` using the registered name you pass to `--task`. For example, a run on 20 December 2026 that collected 50 successful episodes with `--convert` would produce this structure.
+The collector uses the registered task name and a shared batch ID for raw recordings and the LeRobot export. For example, the first batch on 20 December 2026 with `--convert` creates these directories.
 
 ```text
 data/
-└── single-pick-and-place/
-    └── 20_12_2026_50ep/
-        ├── episodes/    # Raw recordings
-        └── lerobot/     # LeRobot export of successful episodes
+├── raw/single-pick-and-place/20_12_2026_01/episodes/
+└── lerobot/single-pick-and-place/20_12_2026_01/
 ```
 
-The batch name includes the collection date and the **actual number of successful episodes**. If the folder already exists, the collector adds a suffix such as `_2`. Without `--convert`, the batch contains only `episodes/`.
-
-For training, pass the batch folder or its `lerobot/` directory. You can also train from or append to older batches stored directly under `data/`.
+The suffix counts batches for that task on that date. Without `--convert`, the collector writes only the raw recordings. The export's `meta/info.json` records the number of successful episodes in `total_episodes`.
 
 ### Find and inspect recordings
 
@@ -164,32 +160,20 @@ Raw recordings are numbered from `episode_001` inside `episodes/`. Open an episo
 
 ```bash
 ffplay -framerate 30 -autoexit \
-  'data/single-pick-and-place/20_12_2026_50ep/episodes/episode_001/images/front/%06d.png'
+  'data/raw/single-pick-and-place/20_12_2026_01/episodes/episode_001/images/front/%06d.png'
 ```
 
 For the wrist camera, replace `images/front` with `images/wrist`.
 
 `states.npy` contains measured joint positions, and `actions.npy` contains the commanded joint targets. There’s one extra observation at the start of each episode. LeRobot pairs each action with the observation immediately before it.
 
-### Append raw episodes to an existing batch
-
-To collect 10 more successful episodes and append them to an existing batch, run:
-
-```bash
-python -m data_collector.collector --task single-pick-and-place \
-  --episodes 10 --append-to data/single-pick-and-place/OLD_BATCH
-```
-
-Replace the path after `--append-to` with your batch folder. Existing batches directly under `data/` still work. The collector starts one past the highest recorded spawn seed, saves a separate new batch, and appends successful recordings to the original. It skips duplicates and keeps the original folder name.
-
 ### Export a batch to LeRobot
 
-With [LeRobot installed](#3-set-up-so101-lerobot), you can export all successful episodes in an existing batch without collecting again. Choose a fresh output directory:
+With [LeRobot installed](#3-set-up-so101-lerobot), use the raw batch path to create or refresh its paired export.
 
 ```bash
-batch=data/single-pick-and-place/OLD_BATCH
 .venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
-  --output "$batch/lerobot_combined" "$batch"/episodes/episode_*
+  --batch data/raw/single-pick-and-place/20_12_2026_01 --refresh
 ```
 
 ## 3. Fine-tune a LeRobot policy
@@ -202,7 +186,7 @@ The project’s launcher runs [`lerobot.scripts.lerobot_train`](https://github.c
   --steps <steps> --batch-size <batch-size>
 ```
 
-Run the command from the project root. Replace `<dataset>` with the batch folder or its `lerobot/` directory. Use the same registered task name you passed to the collector. If you omit `--task` or `--model`, the launcher defaults to `single-pick-and-place` and `lerobot/smolvla_base`, respectively.
+Run the command from the project root. Replace `<dataset>` with the raw batch folder or its paired LeRobot export. Older batches with a nested `lerobot/` directory still work. Use the same registered task name you passed to the collector. If you omit `--task` or `--model`, the launcher defaults to `single-pick-and-place` and `lerobot/smolvla_base`, respectively.
 
 To select a pretrained policy, copy its full `owner/model` ID from the [LeRobot model list](https://huggingface.co/lerobot/models). Check the model card for required dependencies and input features.
 
@@ -212,7 +196,7 @@ This example fine-tunes SmolVLA on the 50-episode dataset from [Section 2](#2-co
 
 ```bash
 .venv/so101-lerobot/bin/python -m lerobot_tools.train \
-  data/single-pick-and-place/20_12_2026_50ep \
+  data/lerobot/single-pick-and-place/20_12_2026_01 \
   --task single-pick-and-place \
   --model lerobot/smolvla_base \
   --steps 20000 --batch-size 4
@@ -236,7 +220,7 @@ outputs/train/so101_<model>_<task>_<episode_count>ep/
 
 The example above creates `outputs/train/so101_smolvla_base_single-pick-and-place_50ep/`. If that directory already exists, the launcher tries `_2`, then `_3`, and so on.
 
-The count comes from the selected export. If you append 10 episodes to the original batch and train on the combined export, the run name ends in `_60ep`.
+The count comes from the selected export.
 
 To choose your own path, add `--output-dir outputs/train/my-run`. Use a new directory outside the dataset export. Add `--dry-run` to check the dataset metadata and preview the training command, including the output path.
 
@@ -323,12 +307,12 @@ To preview a different grid, run `python scripts/scene.py view --task single-pic
 
 ## Optional Hugging Face upload
 
-To publish a formatted batch as a **new private dataset**, sign in with a write token and choose an unused repository name. Upload only the batch's `lerobot/` directory:
+To publish a formatted batch as a **new private dataset**, sign in with a write token and choose an unused repository name. Upload only the LeRobot export:
 
 ```bash
 .venv/so101-lerobot/bin/hf auth login
 .venv/so101-lerobot/bin/hf upload YOUR_USERNAME/so101-pick-place-batch \
-    data/single-pick-and-place/20_12_2026_50ep/lerobot . --repo-type dataset --private
+    data/lerobot/single-pick-and-place/20_12_2026_01 . --repo-type dataset --private
 ```
 
 Appending to an existing LeRobot dataset requires merging the episode indices, files, and metadata. A direct folder upload to an existing dataset can overwrite files because each local export starts at episode index zero. The current [upload script](lerobot_tools/upload_dataset.py) targets the earlier dataset layout and has no batch-append command.
@@ -355,8 +339,7 @@ so101-robot-learning/
 │   ├── registry.py                 # Shared task selection
 │   └── single_pick_and_place/      # Task settings and collector implementation
 ├── scripts/
-│   ├── scene.py                    # Preview and save scene layouts and evaluation grids
-│   └── append_episodes.py          # Append successful raw recordings to a batch
+│   └── scene.py                    # Preview and save scene layouts and evaluation grids
 ├── lerobot_tools/
 │   ├── convert_to_lerobot.py       # Export a raw batch to LeRobot
 │   ├── validate_lerobot.py         # Inspect the legacy local LeRobot dataset
@@ -368,7 +351,6 @@ so101-robot-learning/
 ├── evaluation/
 │   ├── rollout.py                  # Single-episode policy evaluation
 │   └── benchmark.py                # Paired stratified checkpoint evaluation
-├── spawn_sampling.txt              # Sampling distribution notes
 ├── so101-tabletop-isaac/           # Git submodule
 ├── environment.yml
 ├── requirements.txt

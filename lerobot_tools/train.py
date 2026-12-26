@@ -12,6 +12,8 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from core.storage import export_path, raw_path
+from scripts.append_episodes import successful_episode_paths
 from tasks.registry import DEFAULT_TASK, TASKS
 
 DEFAULT_MODEL = "lerobot/smolvla_base"
@@ -37,7 +39,7 @@ def default_output_dir(model, task, episodes):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dataset", type=Path, help="Batch directory or its lerobot/ export")
+    parser.add_argument("dataset", type=Path, help="Raw batch directory or its LeRobot export")
     parser.add_argument("--task", choices=TASKS, default=DEFAULT_TASK,
                         help="Training task (default: %(default)s)")
     parser.add_argument("--model", default=DEFAULT_MODEL,
@@ -56,11 +58,18 @@ def main():
     training = TASKS[args.task].training()
 
     root = args.dataset.resolve()
-    if (root / "lerobot").is_dir():
+    if (root / "episodes").is_dir():
+        root = export_path(root)
+    elif (root / "lerobot").is_dir():
         root /= "lerobot"
     try:
         info = json.loads((root / "meta" / "info.json").read_text())
-    except (OSError, ValueError) as exc:
+        batch = raw_path(root)
+        if batch and (batch / "episodes").is_dir():
+            sources = successful_episode_paths(batch / "episodes")
+            if len(sources) != info["total_episodes"]:
+                parser.error(f"Outdated export. Run convert_to_lerobot.py --batch {batch} --refresh")
+    except (OSError, ValueError, KeyError) as exc:
         parser.error(f"Cannot read LeRobot metadata in {root}: {exc}")
 
     episodes = info.get("total_episodes")
