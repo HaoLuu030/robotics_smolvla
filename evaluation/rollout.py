@@ -15,7 +15,6 @@ from core.config import CUBE_SIZE, DEFAULT_TASK_NAME, HOME_JOINTS, POSITION_TOLE
 from core.episode import initialize_scene
 from core.randomizer import DEFAULT_SPAWN_DISTRIBUTION, SPAWN_DISTRIBUTIONS
 from core.recorder import EpisodeRecorder
-from core.scene import DEFAULT_SCENE_PATH
 from tasks.registry import DEFAULT_TASK, TASKS
 from lerobot_tools.inference import BASE_MODEL_ID, SmolVLAInference, resolve_checkpoint
 
@@ -165,7 +164,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         task = TASKS[args.task]
-        scene = task.load_scene(args.scene or task.default_scene(DEFAULT_SCENE_PATH))
+        scene = task.load_scene(args.scene)
         if args.target_position is not None:
             scene = scene.with_target_position(*args.target_position)
         elif args.target_cell is not None:

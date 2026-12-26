@@ -6,7 +6,7 @@ from core.config import CUBE_NAMES
 def add_arguments(parser, environment):
     default = environment["objects"][0]
     parser.add_argument("--target", choices=CUBE_NAMES,
-                        help=f"Only cube to spawn and pick (default: {default}).")
+                        help=f"Only cube to spawn and pick (saved target or {default} for a new scene).")
     parser.add_argument("--cube", nargs=2, metavar=("X", "Y"), type=float,
                         help="Fix the target at these coordinates (meters).")
 

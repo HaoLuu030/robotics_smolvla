@@ -70,7 +70,7 @@ Run these commands from the project root with `so101-isaac` active. Close Isaac 
 
 **Generic scene**
 
-Open the layout in `core/scene.json`.
+Open the layout in `scenes/template.json`.
 
 ```bash
 python scripts/scene.py view
@@ -78,7 +78,7 @@ python scripts/scene.py view
 
 **Task scene**
 
-Preview single pick and place. The legend shows the task, target cube, spawn bounds, TCP offset, and tray center. The target defaults to red.
+Preview single pick and place. The legend shows the task, target cube, spawn bounds, TCP offset, and tray center. The first preview uses the template and the task defaults. Once you save, subsequent previews use the saved task scene.
 
 ```bash
 python scripts/scene.py view --task single-pick-and-place
@@ -103,10 +103,10 @@ Once you’re happy with the preview, replace `view` with `save` and repeat the 
 python scripts/scene.py save --task single-pick-and-place --target green
 ```
 
-- `--task single-pick-and-place` saves the layout and task settings to `tasks/single_pick_and_place/scene.json`. The collector, rollout, and grid spawner use this file by default.
+- `--task single-pick-and-place` saves the layout and task settings to `scenes/single-pick-and-place.json`. The collector, rollout, and grid spawner use this file by default.
 - `--target green` selects green as the only cube to spawn and pick.
 
-To save the generic layout in `core/scene.json`, omit both options. Use `--output PATH` to save a separate copy.
+To start fresh, add `--scene scenes/template.json` to the task command. With `--task`, the save destination is still the named task scene. Use `--output PATH` to save a separate copy. Run `python scripts/scene.py save` without a task or input path to update the template.
 
 ## 2. Collect an episode
 
@@ -114,7 +114,7 @@ To save the generic layout in `core/scene.json`, omit both options. Use `--outpu
 python -m data_collector.collector --task single-pick-and-place --episodes 1
 ```
 
-The collector, rollout, and grid spawner use the saved task scene unless you pass `--scene PATH`. Before the first save, the collector uses one randomized target cube and the other commands use `core/scene.json`. A layout without a task gets its target from `tasks/single_pick_and_place/task_environment.json`. Existing inline tasks, legacy `target` fields, and positional collector task names still work.
+Preview, collection, rollout, benchmarks, and grid export use `scenes/single-pick-and-place.json` by default. Before the first save, they use `scenes/template.json` with the task defaults from `tasks/single_pick_and_place/task_environment.json`. Pass `--scene PATH` to select another input scene. Existing inline tasks, legacy `target` fields, and positional collector task names still work.
 
 If you change the target color, update `--task-name` to match.
 
@@ -314,17 +314,17 @@ The local run reached step **70,820**, with its final model saved under `outputs
 Use `--grid ROWS COLUMNS` to divide the spawn area into cells. Rows divide Y and columns divide X. Run these commands from the project root with `so101-isaac` active. Close Isaac Sim before saving.
 
 ```bash
-python scripts/scene.py view --scene tasks/single_pick_and_place/scene.json --grid 4 6
-python scripts/scene.py save --scene tasks/single_pick_and_place/scene.json --grid 4 6
+python scripts/scene.py view --task single-pick-and-place --grid 4 6
+python scripts/scene.py save --task single-pick-and-place --grid 4 6
 ```
 
 The scene stores only the dimensions in `spawn_grid`. The 24 cells follow the current spawn bounds. To inspect the saved grid, use `--grid` without dimensions.
 
 ```bash
-python scripts/scene.py view --scene tasks/single_pick_and_place/scene.json --grid
+python scripts/scene.py view --task single-pick-and-place --grid
 ```
 
-To remove it, run `python scripts/scene.py save --scene tasks/single_pick_and_place/scene.json --clear-grid`.
+To remove it, run `python scripts/scene.py save --task single-pick-and-place --clear-grid`.
 
 For grid-based collection and evaluation, `--grid PATH` overrides the embedded grid. If neither is supplied, the commands use `grid_spawns.json`.
 
@@ -414,7 +414,6 @@ robotics_smolvla/
 ├── core/
 │   ├── config.py          # Shared robot and workspace settings
 │   ├── simulator.py       # Isaac Sim wrapper
-│   ├── scene.json         # Reusable tabletop layout
 │   ├── scene.py           # Scene configuration and cube positions
 │   ├── randomizer.py      # Cube placement and clearance checks
 │   ├── episode.py         # Home-before-spawn initialization
@@ -423,6 +422,9 @@ robotics_smolvla/
 ├── data_collector/
 │   ├── collector.py       # Collection CLI and batch loop
 │   └── controller.py      # Scripted expert IK controller
+├── scenes/
+│   ├── template.json           # Reusable tabletop layout
+│   └── single-pick-and-place.json # Saved task scene
 ├── tasks/
 │   ├── registry.py        # Shared task selection
 │   └── single_pick_and_place/ # Task settings and collector implementation

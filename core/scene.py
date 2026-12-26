@@ -11,8 +11,9 @@ from .config import BOX_CENTER, CUBE_SIZE, CUBE_X_RANGE, CUBE_Y_RANGE, TCP_OFFSE
 from .randomizer import DEFAULT_SPAWN_DISTRIBUTION, has_cube_clearance, sample_cube_positions
 from .config import CUBE_NAMES, TARGET_CUBE_INDEX
 
-DEFAULT_SCENE_PATH = Path(__file__).resolve().with_suffix(".json")
-DEFAULT_GRID_PATH = DEFAULT_SCENE_PATH.parent.parent / "grid_spawns.json"
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_SCENE_PATH = PROJECT_ROOT / "scenes" / "template.json"
+DEFAULT_GRID_PATH = PROJECT_ROOT / "grid_spawns.json"
 
 
 def parse_spawn_grid(data):

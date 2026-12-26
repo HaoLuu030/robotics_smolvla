@@ -8,7 +8,7 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.scene import DEFAULT_SCENE_PATH, make_grid
+from core.scene import make_grid
 from tasks.registry import DEFAULT_TASK, TASKS
 from scripts.scene import PROJECT_ROOT, save_scene, view_scene
 
@@ -64,7 +64,7 @@ def main(argv=None):
 
     try:
         task = TASKS[args.task]
-        scene_path = args.scene or task.default_scene(DEFAULT_SCENE_PATH)
+        scene_path = task.resolve_scene(args.scene)
         scene = task.load_scene(scene_path)
         rows, columns = scene.spawn_grid or (5, 5)
         grid = make_grid(scene, args.rows or rows, args.columns or columns)

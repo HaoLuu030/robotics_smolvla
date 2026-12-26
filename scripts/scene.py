@@ -161,7 +161,7 @@ def main():
     for mode, help_text in (("view", "Open Isaac Sim without writing the scene"),
                             ("save", "Write the layout to a scene JSON file")):
         command = modes.add_parser(mode, help=help_text, allow_abbrev=False)
-        command.add_argument("--scene", type=Path, default=DEFAULT_SCENE_PATH)
+        command.add_argument("--scene", type=Path, help="Input scene (default: saved task scene or template)")
         command.add_argument("--tray", nargs=2, metavar=("X", "Y"), type=float,
                              help="Tray center in tabletop coordinates (meters)")
         if registered is None:
@@ -208,7 +208,8 @@ def main():
     for axis, values in overrides.items():
         if values and len(values) != 2:
             parser.error(f"--cube-spawn-{axis} requires MIN MAX or no coordinates in view mode.")
-    path = args.scene.resolve()
+    path = registered.resolve_scene(args.scene) if registered else args.scene or DEFAULT_SCENE_PATH
+    path = path.resolve()
     try:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -219,6 +220,10 @@ def main():
         if not isinstance(data, dict):
             raise ValueError("Scene JSON must be an object.")
         if registered is not None:
+            saved_task = SceneTask.from_scene(data, CUBE_NAMES)
+            if saved_task is not None:
+                registered.validate(saved_task)
+                environment = {"type": saved_task.type, "objects": list(saved_task.objects)}
             data["task"] = environment
             data.pop("target", None)
         elif args.task_file is not None:
@@ -251,12 +256,6 @@ def main():
             data["spawn_grid"] = dict(zip(("rows", "columns"), args.grid))
         elif args.mode == "save" and args.clear_grid:
             data.pop("spawn_grid", None)
-        elif (args.mode == "save" and registered is not None and args.output is None
-              and path == DEFAULT_SCENE_PATH and "spawn_grid" not in data and registered.scene_path.exists()):
-            # A task save starts with the generic layout, but retains the task's grid.
-            previous = json.loads(registered.scene_path.read_text(encoding="utf-8"))
-            if "spawn_grid" in previous:
-                data["spawn_grid"] = previous["spawn_grid"]
         scene = CubeScene.from_data(data)
         if args.grid == [] and scene.spawn_grid is None:
             parser.error("No saved grid. Use --grid ROWS COLUMNS to preview one.")

@@ -6,7 +6,7 @@ from importlib import import_module
 from pathlib import Path
 
 from core.config import CUBE_NAMES
-from core.scene import CubeScene, SceneTask
+from core.scene import DEFAULT_SCENE_PATH, CubeScene, SceneTask
 
 
 @dataclass(frozen=True)
@@ -20,7 +20,7 @@ class Task:
 
     @property
     def scene_path(self):
-        return self.directory / "scene.json"
+        return DEFAULT_SCENE_PATH.parent / f"{self.name}.json"
 
     def environment(self):
         data = json.loads((self.directory / "task_environment.json").read_text(encoding="utf-8"))
@@ -31,16 +31,13 @@ class Task:
         if task.type != self.name or len(task.objects) != 1:
             raise ValueError(f"{self.name} requires exactly one target cube.")
 
-    def default_scene(self, fallback=None):
-        return self.scene_path if self.scene_path.exists() else fallback
+    def resolve_scene(self, path=None):
+        if path is not None:
+            return path
+        return self.scene_path if self.scene_path.exists() else DEFAULT_SCENE_PATH
 
     def load_scene(self, path=None):
-        if path is None:
-            path = self.default_scene()
-        if path is None:
-            environment = self.environment()
-            return CubeScene.from_data({"cubes": environment["objects"], "task": environment})
-        scene = CubeScene.from_file(path)
+        scene = CubeScene.from_file(self.resolve_scene(path))
         if scene.task is None:
             cubes = [CUBE_NAMES[index] for index in scene.active_indices]
             scene = replace(scene, task=SceneTask.from_data(self.environment(), cubes))

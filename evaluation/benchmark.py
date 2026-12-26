@@ -11,7 +11,7 @@ import numpy as np
 from core.config import CUBE_SIZE, DEFAULT_TASK_NAME, HOME_JOINTS
 from core.motion import move_to_joint_configuration
 from core.randomizer import has_cube_clearance
-from core.scene import DEFAULT_GRID_PATH, DEFAULT_SCENE_PATH, CubeScene, make_grid
+from core.scene import DEFAULT_GRID_PATH, CubeScene, make_grid
 from evaluation.rollout import ema_alpha_value, nonnegative_int, positive_int, run_rollout
 from lerobot_tools.inference import SmolVLAInference, resolve_checkpoint
 from tasks.registry import DEFAULT_TASK, TASKS
@@ -22,7 +22,7 @@ JOINT_NAMES = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wri
 def load_grid(path, rows=None, columns=None, *, scene_path=None, task_name=DEFAULT_TASK):
     if path is None:
         task = TASKS[task_name]
-        scene = task.load_scene(scene_path or task.default_scene(DEFAULT_SCENE_PATH))
+        scene = task.load_scene(scene_path)
         if scene.spawn_grid is None:
             path = DEFAULT_GRID_PATH
         else:
