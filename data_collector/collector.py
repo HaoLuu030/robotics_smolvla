@@ -173,8 +173,8 @@ def main(argv=None):
         else:
             print("Fixed cube position. The spawn seed does not affect placement.")
 
-    data_root = Path("data")
-    data_root.mkdir(exist_ok=True)
+    data_root = Path("data") / task.name
+    data_root.mkdir(parents=True, exist_ok=True)
     staging = Path(mkdtemp(prefix=".collection-", dir=data_root))
     print(f"Recording to {staging / 'episodes'}")
     sim = Simulator(capture_images=True, box_center=scene.tray_center)

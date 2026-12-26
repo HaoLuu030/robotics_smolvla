@@ -1,4 +1,4 @@
-"""Shared task selection for scene editing, collection and evaluation."""
+"""Shared task selection for scene editing, collection, training and evaluation."""
 
 import json
 from dataclasses import dataclass, replace
@@ -49,6 +49,9 @@ class Task:
 
     def scene_cli(self):
         return import_module(f"tasks.{self.package}.cli")
+
+    def training(self):
+        return import_module(f"tasks.{self.package}.training")
 
 
 DEFAULT_TASK = "single-pick-and-place"

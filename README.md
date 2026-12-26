@@ -132,8 +132,6 @@ By default, the collector allows up to three attempts per requested episode and 
 
 `--task-description` sets the instruction saved with each recording. If you omit it, the collector uses “Pick up the selected cube and place it in the box.”
 
-The optional `--convert` flag exports successful episodes to LeRobot. For a completed batch, you’ll find the raw recordings in `data/DD_MM_YYYY_50ep/episodes/` and the converted dataset in `data/DD_MM_YYYY_50ep/lerobot/`. The batch folder name includes the collection date and the actual number of successful episodes.
-
 To explore other collection options, run the following command.
 
 ```bash
@@ -144,15 +142,29 @@ python -m data_collector.collector --help
 
 - [Single pick and place](tasks/single_pick_and_place/README.md)
 
+### Where the collector saves each batch
+
+The collector creates a batch under `data/<task>/` using the registered name you pass to `--task`. For example, a run on 20 December 2026 that collected 50 successful episodes with `--convert` would produce this structure.
+
+```text
+data/
+└── single-pick-and-place/
+    └── 20_12_2026_50ep/
+        ├── episodes/    # Raw recordings
+        └── lerobot/     # LeRobot export of successful episodes
+```
+
+The batch name includes the collection date and the **actual number of successful episodes**. If the folder already exists, the collector adds a suffix such as `_2`. Without `--convert`, the batch contains only `episodes/`.
+
+For training, pass the batch folder or its `lerobot/` directory. You can also train from or append to older batches stored directly under `data/`.
+
 ### Find and inspect recordings
 
-Raw recordings are numbered from `episode_001` inside each batch’s `episodes/` folder. For example, `data/20_12_2026_50ep/episodes/` is a batch collected on 20 December 2026 with 50 successful episodes. If the batch name already exists, the collector adds a suffix such as `_2`.
-
-Open `metadata.json` in an episode folder to check the outcome, failure reason, spawn positions, and frame rate. To play the front camera recording, substitute your batch, episode, and frame rate:
+Raw recordings are numbered from `episode_001` inside `episodes/`. Open an episode’s `metadata.json` to check the outcome, failure reason, spawn positions, and frame rate. To play the front camera recording, substitute your batch, episode, and frame rate in the command below.
 
 ```bash
 ffplay -framerate 30 -autoexit \
-  'data/20_12_2026_50ep/episodes/episode_001/images/front/%06d.png'
+  'data/single-pick-and-place/20_12_2026_50ep/episodes/episode_001/images/front/%06d.png'
 ```
 
 For the wrist camera, replace `images/front` with `images/wrist`.
@@ -165,17 +177,17 @@ To collect 10 more successful episodes and append them to an existing batch, run
 
 ```bash
 python -m data_collector.collector --task single-pick-and-place \
-  --episodes 10 --append-to data/OLD_BATCH
+  --episodes 10 --append-to data/single-pick-and-place/OLD_BATCH
 ```
 
-Replace `OLD_BATCH` with your batch folder. The collector starts one past the highest recorded spawn seed, saves a separate new batch, and appends successful recordings to the original. It skips duplicates and keeps the original folder name.
+Replace the path after `--append-to` with your batch folder. Existing batches directly under `data/` still work. The collector starts one past the highest recorded spawn seed, saves a separate new batch, and appends successful recordings to the original. It skips duplicates and keeps the original folder name.
 
 ### Export a batch to LeRobot
 
 With [LeRobot installed](#3-set-up-so101-lerobot), you can export all successful episodes in an existing batch without collecting again. Choose a fresh output directory:
 
 ```bash
-batch=data/OLD_BATCH
+batch=data/single-pick-and-place/OLD_BATCH
 .venv/so101-lerobot/bin/python lerobot_tools/convert_to_lerobot.py \
   --output "$batch/lerobot_combined" "$batch"/episodes/episode_*
 ```
@@ -188,12 +200,20 @@ Install the SmolVLA extra as described in [Setup step 3](#3-set-up-so101-lerobot
 
 Fine-tune SmolVLA on your demonstrations so it can learn to pick up the cube and place it in the tray. The launcher uses LeRobot’s training modules, loads the pretrained SmolVLA model, and maps the `front` and `wrist` cameras to its inputs.
 
-Replace `data/14_12_2026_20ep` with your batch folder or the path to your LeRobot export. Choose a new output directory:
+Pass the batch folder or the LeRobot export directory. Replace the example path with your own. Older batches directly under `data/` also work.
 
 ```bash
-.venv/so101-lerobot/bin/python lerobot_tools/train_smolvla.py data/14_12_2026_20ep \
-  --output-dir outputs/train/so101 --steps 20000 --batch-size 4
+.venv/so101-lerobot/bin/python -m lerobot_tools.train \
+  data/single-pick-and-place/20_12_2026_50ep \
+  --task single-pick-and-place --model lerobot/smolvla_base \
+  --steps 20000 --batch-size 4
 ```
+
+The defaults are `single-pick-and-place` and `lerobot/smolvla_base`. To select another pretrained policy, copy its full `owner/model` ID from the [LeRobot model list](https://huggingface.co/lerobot/models) into `--model`. Check the model card for compatibility with the SO-101 dataset and the task’s camera mapping. The evaluation commands below use SmolVLA.
+
+The launcher prints the run directory. By default it uses `outputs/train/so101_<model>_<task>_<episode_count>ep` with the model name after the slash and the episode count from `meta/info.json`. This example creates `outputs/train/so101_smolvla_base_single-pick-and-place_50ep`. Repeat runs get suffixes such as `_2`. Use `--output-dir` to choose a new directory yourself.
+
+Add `--dry-run` to check the dataset metadata and print the training command. The previous `lerobot_tools/train_smolvla.py` entry point still works.
 
 Training uses CUDA by default. LeRobot saves a checkpoint every 1,000 steps and at the end.
 
@@ -201,11 +221,11 @@ Training uses CUDA by default. LeRobot saves a checkpoint every 1,000 steps and 
 
 If training stops early, resume from a checkpoint to keep the progress you saved. For example, if a 20,000-step run stops at step 12,400, you can pick up from the checkpoint at step 12,000.
 
-Point `--config_path` to the latest checkpoint’s `train_config.json`:
+Use the run directory printed by your launcher in the commands below. Point `--config_path` to the latest checkpoint’s `train_config.json`:
 
 ```bash
 .venv/so101-lerobot/bin/python -m lerobot_tools.resume_smolvla \
-  --config_path=outputs/train/so101/checkpoints/last/pretrained_model/train_config.json \
+  --config_path=outputs/train/so101_smolvla_base_single-pick-and-place_50ep/checkpoints/last/pretrained_model/train_config.json \
   --resume=true
 ```
 
@@ -219,7 +239,7 @@ The project’s `resume_cosine` scheduler raises the learning rate to its peak o
 
 ```bash
 .venv/so101-lerobot/bin/python -m lerobot_tools.resume_smolvla \
-  --config_path=outputs/train/so101/checkpoints/020000/pretrained_model/train_config.json \
+  --config_path=outputs/train/so101_smolvla_base_single-pick-and-place_50ep/checkpoints/020000/pretrained_model/train_config.json \
   --resume=true --steps=30000 \
   --scheduler.type=resume_cosine \
   --scheduler.resume_step=20000 \
@@ -241,7 +261,7 @@ For both evaluation commands, use the same `--task-description` you used when co
 
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.rollout \
-  outputs/train/so101/checkpoints/last/pretrained_model \
+  outputs/train/so101_smolvla_base_single-pick-and-place_50ep/checkpoints/last/pretrained_model \
   --task-description "Pick up the red cube and place it in the tray."
 ```
 
@@ -255,7 +275,7 @@ The benchmark runs multiple rollouts across the saved spawn grid and reports ove
 
 ```bash
 .venv/so101-lerobot/bin/python -m evaluation.benchmark \
-  outputs/train/so101/checkpoints/last/pretrained_model \
+  outputs/train/so101_smolvla_base_single-pick-and-place_50ep/checkpoints/last/pretrained_model \
   --task-description "Pick up the red cube and place it in the tray." \
   --spawns-per-cell 10 \
   --output-dir outputs/benchmark/so101
@@ -270,7 +290,7 @@ To publish a formatted batch as a **new private dataset**, sign in with a write 
 ```bash
 .venv/so101-lerobot/bin/hf auth login
 .venv/so101-lerobot/bin/hf upload YOUR_USERNAME/so101-pick-place-batch \
-    data/14_12_2026_50ep/lerobot . --repo-type dataset --private
+    data/single-pick-and-place/20_12_2026_50ep/lerobot . --repo-type dataset --private
 ```
 
 Appending to an existing LeRobot dataset requires merging the episode indices, files, and metadata. A direct folder upload to an existing dataset can overwrite files because each local export starts at episode index zero. The current [upload script](lerobot_tools/upload_dataset.py) targets the earlier dataset layout and has no batch-append command.
@@ -303,7 +323,8 @@ robotics_smolvla/
 │   ├── convert_to_lerobot.py       # Export a raw batch to LeRobot
 │   ├── validate_lerobot.py         # Inspect the legacy local LeRobot dataset
 │   ├── upload_dataset.py           # Upload a legacy dataset to the Hub
-│   ├── train_smolvla.py            # Fine-tune SmolVLA locally
+│   ├── train.py                    # Fine-tune a pretrained LeRobot policy
+│   ├── train_smolvla.py            # Compatibility entry point
 │   ├── resume_smolvla.py           # Resume training with a custom LR schedule
 │   └── inference.py                # Load a checkpoint and generate actions
 ├── evaluation/

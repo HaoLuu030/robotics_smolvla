@@ -4,7 +4,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .train_smolvla import CAMERA_MAP
+from tasks.registry import DEFAULT_TASK, TASKS
+
+CAMERA_MAP = TASKS[DEFAULT_TASK].training().CAMERA_MAP
 
 BASE_MODEL_ID = "lerobot/smolvla_base"
 
