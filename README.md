@@ -1,8 +1,8 @@
-# Robotics SmolVLA
+# SO101 End-to-End Robot Learning Pipeline
 
-A robotics simulation and data collection project using the SO101 robotic arm, NVIDIA Isaac Sim, and the Hugging Face LeRobot ecosystem.
+This pipeline lets you train and evaluate LeRobot policies for the SO101 robotic arm in NVIDIA Isaac Sim. You can choose a compatible pretrained policy and extend the pipeline by registering new tabletop tasks.
 
-The workflow is to preview and save a tabletop layout, collect single-pick-and-place episodes, fine-tune SmolVLA on the exported dataset, then evaluate the learned policy in Isaac Sim.
+The walkthrough uses SmolVLA and a single pick-and-place task as examples. You'll set up a tabletop scene, collect expert demonstrations, export them as a LeRobot dataset, then fine-tune and evaluate the policy.
 
 ## Workflow
 
@@ -30,8 +30,8 @@ Install Git, Git LFS, and the required system libraries, then clone the reposito
 sudo apt-get update
 sudo apt-get install -y git git-lfs libxt6 libopengl0 libglu1-mesa
 git lfs install
-git clone --recurse-submodules https://github.com/HAOLUU030/robotics_smolvla.git
-cd robotics_smolvla
+git clone --recurse-submodules https://github.com/HAOLUU030/so101-robot-learning.git
+cd so101-robot-learning
 ```
 
 ### 2. Set up `so101-isaac`
@@ -336,7 +336,7 @@ Appending to an existing LeRobot dataset requires merging the episode indices, f
 ## Project structure
 
 ```text
-robotics_smolvla/
+so101-robot-learning/
 ├── core/
 │   ├── config.py                   # Shared robot and workspace settings
 │   ├── simulator.py                # Isaac Sim wrapper
